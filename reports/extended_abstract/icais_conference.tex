@@ -1,0 +1,215 @@
+\documentclass{article} % For LaTeX2e
+\usepackage{icais_conference,times}
+
+% Optional math commands from https://github.com/goodfeli/dlbook_notation.
+\input{math_commands.tex}
+
+\usepackage[hypertexnames=false]{hyperref}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=green!60!black,
+    urlcolor=red!60!black
+}
+\usepackage{url}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{float}
+\usetikzlibrary{arrows.meta}
+
+
+\title{Llamanujan: an LLM-based Mathematical \\ Conjecture Generation System}
+
+% Authors must not appear in the submitted version. They should be hidden
+% as long as the \icaisfinalcopy macro remains commented out below.
+% Non-anonymous submissions will be rejected without review.
+
+\author{Antiquus S.~Hippocampus, Natalia Cerebro \& Amelie P. Amygdale \thanks{ Use footnote for providing further information
+about author (webpage, alternative address)---\emph{not} for acknowledging
+funding agencies.  Funding acknowledgements go at the end of the paper.} \\
+Department of Computer Science\\
+Cranberry-Lemon University\\
+Pittsburgh, PA 15213, USA \\
+\texttt{\{hippo,brain,jen\}@cs.cranberry-lemon.edu} \\
+\And
+Ji Q. Ren \& Yevgeny LeNet \\
+Department of Computational Neuroscience \\
+University of the Witwatersrand \\
+Joburg, South Africa \\
+\texttt{\{robot,net\}@wits.ac.za} \\
+\AND
+Coauthor \\
+Affiliation \\
+Address \\
+\texttt{email}
+}
+
+% The \author macro works with any number of authors. There are two commands
+% used to separate the names and addresses of multiple authors: \And and \AND.
+%
+% Using \And between authors leaves it to \LaTeX{} to determine where to break
+% the lines. Using \AND forces a linebreak at that point. So, if \LaTeX{}
+% puts 3 of 4 authors names on the first line, and the last on the second
+% line, try using \AND instead of \And before the third author name.
+
+\newcommand{\fix}{\marginpar{FIX}}
+\newcommand{\new}{\marginpar{NEW}}
+
+%\iclrfinalcopy % Uncomment for camera-ready version, but NOT for submission.
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We present Llamanujan, an LLM-based mathematical conjecture generation system inspired by Ramanujan's working style. It is organized as a population-based optimization architecture: formal and numerical methods perform local experiments on Lean conjectures, while the LLM controls the global research direction. Seeded with Ramanujan's constant, a 20-round run recovered the neighbouring Heegner family and a modular j-expansion correction behind the isolated near-integer, demonstrating that the workflow can recover the general structure from a single mathematical formula, and generalize and explore to unknown territories.
+\end{abstract}
+
+\section{Introduction}
+Srinivasa Ramanujan was an extraordinary Indian mathematician and remains an enduring emblem of mathematical intuition. He discovered thousands of formulas and identities, and made profound contributions to number theory, infinite series, and continued fractions. The working style of Ramanujan offers a very inspiring example for LLM-based mathematical discovery: strong intuition, massive computation, extensive memory, and pattern recognition, enabling him to move rapidly from examples to conjectures, with rigorous verification often following later.
+
+Computer-assisted conjecture generation has progressed from specialized search to open-ended discovery. The Ramanujan Machine uses numerical search to generate conjectural formulas for fundamental constants \citep{raayoni2021generating}. FERMAT provides a symbolic environment for automated theory formation and employs an LLM-based evolutionary algorithm to learn interestingness measures \citep{tsoukalas2025learning}. MoonShine centers autonomous mathematical research on conjecture generation \citep{chen2026moonshine}, while Iteris combines numerical experiments, constructions, and proof development in iterative research loops \citep{chen2026iteris}.
+
+In this work, we introduce Llamanujan, an LLM-based mathematical conjecture generation system inspired by Ramanujan. Its core contribution is a population-based evolutionary architecture that coordinates formal reasoning, informal LLM reasoning, and numerical experimentation around a shared conjecture population. Across the loop, formal and numerical methods perform local experiments, while the LLM sets the global research direction.
+
+
+\begin{figure}[t]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+    x=1cm,
+    y=1cm,
+    stage/.style={
+        draw=black!65,
+        fill=white,
+        rounded corners=2pt,
+        align=center,
+        minimum height=0.82cm,
+        text width=2.05cm,
+        inner sep=3pt,
+        font=\small
+    },
+    flow/.style={-{Latex[length=2.4mm]}, line width=0.75pt, draw=black!75},
+    interaction/.style={{Latex[length=2.4mm]}-{Latex[length=2.4mm]},
+        line width=0.75pt, draw=black!75},
+    feedback/.style={-{Latex[length=2.4mm]}, line width=0.75pt,
+        draw=black!75},
+    lane label/.style={
+        font=\footnotesize\bfseries,
+        text=black,
+        anchor=north west,
+        align=left,
+        inner sep=0pt
+    },
+    phase band/.style={
+        draw=black!60,
+        dash pattern=on 3pt off 2pt,
+        line width=0.65pt,
+        rounded corners=2pt,
+        fill=none
+    },
+    phase label/.style={
+        font=\footnotesize\bfseries,
+        text=black,
+        anchor=north,
+        align=center,
+        inner sep=0pt
+    }
+]
+    % Full-width reasoning-mode lanes.
+    \path[draw=blue!70!black, draw opacity=0.55,
+        fill=blue!70!black, fill opacity=0.12, rounded corners=3pt]
+        (0,2.33) rectangle (19.8,5.28);
+    \path[draw=red!70!black, draw opacity=0.55,
+        fill=red!70!black, fill opacity=0.12, rounded corners=3pt]
+        (0,0.54) rectangle (19.8,2.06);
+    \path[draw=green!65!black, draw opacity=0.55,
+        fill=green!65!black, fill opacity=0.12, rounded corners=3pt]
+        (0,-1.25) rectangle (19.8,0.27);
+
+    % Vertical evolutionary phases, overlaid without a fill color.
+    \path[phase band] (1.75,-1.42) rectangle (8.55,6.01);
+    \path[phase band] (8.80,-1.42) rectangle (13.90,6.01);
+    \path[phase band] (14.15,-1.42) rectangle (19.65,6.01);
+
+    \node[lane label] at (0.18,5.16) {Formal};
+    \node[lane label] at (0.18,1.94) {Informal};
+    \node[lane label] at (0.18,0.15) {Numerical};
+    \node[phase label] at (5.15,5.73) {Persistence \& Initialization};
+    \node[phase label] at (11.35,5.73) {Trial \& Error};
+    \node[phase label] at (16.90,5.73) {Evaluation \& Evolution};
+
+    \node[stage] (notebook) at (3.00,4.09) {Notebook};
+    \node[stage] (database) at (3.00,3.09) {Database};
+    \node[stage, text width=2.35cm] (statement) at (6.30,3.59)
+        {Conjecture Population};
+    \node[stage] (transformation) at (11.35,3.59)
+        {Symbolic Manipulation};
+    \node[stage, text width=3.05cm] (correlation) at (16.90,1.30)
+        {Correlation /\\Interestingness\\Filter};
+    \node[stage, text width=3.35cm] (experiments) at (11.35,-0.49)
+        {Experiments /\\Validation /\\Falsification};
+    \node[stage, text width=3.35cm] (feedbackops) at (16.90,3.59)
+        {Transformation /\\Generalization /\\Specialization};
+
+    \draw[flow] (notebook.east) -- (statement.north west);
+    \draw[flow] (database.east) -- (statement.south west);
+    \draw[flow] (statement.east) -- (transformation.west);
+    \draw[flow] (statement.south) -- (experiments.west);
+    \draw[interaction] (transformation.south) -- (experiments.north);
+    \draw[flow] (transformation.south east) -- (correlation.north west);
+    \draw[flow] (experiments.north east) -- (correlation.south west);
+    \draw[feedback] (correlation.north) -- (feedbackops.south);
+    \draw[feedback] (feedbackops.north) --
+        (16.90,4.55) -- (6.30,4.55) -- (statement.north);
+    \draw[feedback] (correlation.east) -- ++(1.00,0) |-
+        (3.00,5.08) -- (notebook.north);
+\end{tikzpicture}%
+}
+\caption{Architecture of Llamanujan.}
+\label{fig:llamanujan-architecture}
+\end{figure}
+
+
+\section{Methodology}
+
+As shown in Figure~\ref{fig:llamanujan-architecture}, Llamanujan evolves a population of Lean-native conjectures through three phases: Persistence \& Initialization, Trial \& Error, and Evaluation \& Evolution. The loop is a population-based optimizer: formal checks and numerical experiments perform local trials, while one LLM call each round sets the global research direction.
+
+Within each round, the current population is first elaborated in Lean: newly proposed claims are checked for well-formedness rather than truth. Numerical experiments then test or falsify those claims. Local symbolic manipulations and the previous round's structural-search plans then run without a model call; proof-preserving rewrites are formally derived from their parents and recorded as evidence rather than as new conjectures. After this local evidence is collected, the LLM assesses the candidates and proposes falsifiable successors by transformation, generalization, or specialization. The filter scores correctness, novelty, simplicity, and mathematical value independently, writing a conjecture to the notebook only when every score exceeds its threshold.
+
+
+
+\section{Preliminary Case Study}
+
+We initialized Llamanujan solely with \emph{Ramanujan's constant},
+\begin{equation}
+    e^{\pi\sqrt{163}}
+    = 262537412640768743.999999999999250\ldots
+    \approx 640320^3+744.
+\end{equation}
+A 20-round run with \texttt{deepseek-v4-pro-0813} first read the isolated near-integer as an instance of the class-number-one family
+$(d,N_d)\in\{(19,96),(43,960),(67,5280),(163,640320)\}$,
+and identified the leading $j$-expansion correction
+\begin{equation}
+e^{\pi\sqrt{d}}\approx N_d^3+744-196884\,e^{-\pi\sqrt{d}}.
+\end{equation}
+The residuals, approximately $2.74\times10^{-5}$ at $d=19$ and $3.12\times10^{-28}$ at $d=163$, track the next coefficient $21493760\,e^{-2\pi\sqrt{d}}$. The same correction was then rewritten as the quadratic surd
+\begin{equation}
+e^{\pi\sqrt{d}}
+\approx
+\frac{(N_d^3+744)+\sqrt{(N_d^3+744)^2-4\cdot196884}}{2},
+\end{equation}
+the attractive fixed point of $x=N_d^3+744-196884/x$, which holds on the four classical pairs (residuals $\approx 2.75\times10^{-11}$ and $9.92\times10^{-16}$ at $d=43$ and $d=67$). The run therefore stayed with one modular mechanism, moving from a single near-integer to a finite family, a truncated $j$-expansion, and an equivalent fixed-point form.
+
+
+\section{Conclusion}
+
+Llamanujan grounds LLM-guided conjecture evolution in local formal and numerical experiments, with the LLM updating the global direction. The preliminary study indicates that the current workflow can start from a single seed, without a prescribed destination, and autonomously grow a testable research program around it.
+
+
+
+\bibliography{references}
+\bibliographystyle{icais_conference}
+
+\end{document}
