@@ -1,0 +1,476 @@
+\documentclass[final]{beamer}
+
+\usepackage[
+  orientation=portrait,
+  size=custom,
+  width=75,
+  height=106,
+  scale=1.0
+]{beamerposter}
+\usepackage{fix-cm}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{tikz}
+\usepackage{zref-savepos}
+\usetikzlibrary{arrows.meta,calc,positioning,shadows.blur,decorations.text}
+
+% Portrait geometry in page coordinates (origin: lower-left).
+\newcommand{\portraitFromNorth}{50.9cm}
+\newcommand{\portraitAvoidRadius}{15.0cm}
+
+% Flow body text around the circular portrait. The column's left edge is
+% recorded once; each line then takes its width from the circle's chord.
+% Using the already-indented position as the reference pushes the whole
+% column outward on the next run.
+\ExplSyntaxOn
+\cs_new_eq:Nc \poster_ifrefundefined:nTF { zref@ifrefundefined }
+\bool_new:N \g_poster_wrap_bool
+\int_new:N \g_poster_block_int
+\int_new:N \g_poster_par_int
+\dim_new:N \l_poster_edge_dim
+\dim_new:N \l_poster_text_dim
+\dim_new:N \l_poster_y_dim
+\dim_new:N \l_poster_dy_dim
+\dim_new:N \l_poster_half_dim
+\dim_new:N \l_poster_cl_dim
+\dim_new:N \l_poster_cr_dim
+\dim_new:N \l_poster_in_dim
+\dim_new:N \l_poster_w_dim
+\tl_new:N \l_poster_ps_tl
+\cs_new:Npn \poster_do_parshape: { }
+
+\NewDocumentCommand { \posterwrapon } { }
+  {
+    \bool_gset_true:N \g_poster_wrap_bool
+    \int_gincr:N \g_poster_block_int
+    \int_gset:Nn \tex_hangafter:D { 1 }
+    \dim_gset:Nn \tex_hangindent:D { 0pt }
+    \zsavepos { poster@edge@ \int_use:N \g_poster_block_int }
+  }
+\NewDocumentCommand { \posterwrapoff } { } { \bool_gset_false:N \g_poster_wrap_bool }
+
+\cs_new_protected:Npn \poster_apply_parshape:
+  {
+    \int_gset:Nn \tex_hangafter:D { 1 }
+    \dim_gset:Nn \tex_hangindent:D { 0pt }
+    \bool_if:NT \g_poster_wrap_bool
+      {
+        \int_gincr:N \g_poster_par_int
+        \zsavepos { poster@p@ \int_use:N \g_poster_par_int }
+        \poster_build_parshape:n { \int_use:N \g_poster_par_int }
+      }
+  }
+
+\cs_new_protected:Npn \poster_build_parshape:n #1
+  {
+    \poster_ifrefundefined:nTF { poster@edge@ \int_use:N \g_poster_block_int }
+      { }
+      {
+        \poster_ifrefundefined:nTF { poster@p@ #1 }
+          { }
+          {
+            \dim_set:Nn \l_poster_edge_dim
+              { \zposx { poster@edge@ \int_use:N \g_poster_block_int } sp }
+            \dim_set:Nn \l_poster_text_dim { \l_poster_edge_dim + \tex_leftskip:D }
+            \dim_set:Nn \l_poster_y_dim { \zposy { poster@p@ #1 } sp }
+            \int_set:Nn \l_tmpa_int { \dim_ratio:nn { \l_poster_y_dim } { 0.2cm } }
+            \dim_set:Nn \l_poster_y_dim { 0.2cm * \l_tmpa_int }
+            \tl_set:Nn \l_poster_ps_tl { 28 }
+            \int_step_inline:nn { 28 }
+              {
+                \dim_set:Nn \l_poster_dy_dim
+                  {
+                    \l_poster_y_dim
+                    - \baselineskip * \int_eval:n { ##1 - 1 }
+                    - \paperheight
+                    + \portraitFromNorth
+                  }
+                \dim_compare:nNnTF { \l_poster_dy_dim } < { 0pt }
+                  { \dim_set:Nn \l_poster_dy_dim { -\l_poster_dy_dim } }
+                  { }
+                \poster_shape_line:
+              }
+            \cs_set:Npx \poster_do_parshape: { \tex_parshape:D \l_poster_ps_tl }
+            \poster_do_parshape:
+          }
+      }
+  }
+
+\cs_new_protected:Npn \poster_shape_line:
+  {
+    \dim_zero:N \l_poster_in_dim
+    \dim_set_eq:NN \l_poster_w_dim \tex_hsize:D
+    \fp_compare:nT
+      { \dim_to_fp:n { \l_poster_dy_dim } < \dim_to_fp:n { \portraitAvoidRadius } }
+      {
+        \dim_set:Nn \l_poster_half_dim
+          {
+            \fp_to_dim:n
+              {
+                sqrt (
+                  \dim_to_fp:n { \portraitAvoidRadius } ^ 2
+                  - \dim_to_fp:n { \l_poster_dy_dim } ^ 2
+                )
+              }
+          }
+        \dim_set:Nn \l_poster_cl_dim { 0.5\paperwidth - \l_poster_half_dim }
+        \dim_set:Nn \l_poster_cr_dim { 0.5\paperwidth + \l_poster_half_dim }
+        \dim_compare:nNnTF { 0.5\paperwidth } < { \l_poster_edge_dim }
+          {
+            \dim_set:Nn \l_poster_in_dim
+              { \l_poster_cr_dim + 0.3cm - \l_poster_text_dim }
+            \dim_compare:nNnTF { \l_poster_in_dim } < { 0pt }
+              { \dim_zero:N \l_poster_in_dim }
+              { }
+            \dim_set:Nn \l_poster_w_dim { \tex_hsize:D - \l_poster_in_dim }
+          }
+          {
+            \dim_set:Nn \l_poster_w_dim
+              { \l_poster_cl_dim - 0.3cm - \l_poster_text_dim }
+            \dim_compare:nNnTF { \l_poster_w_dim } > { \tex_hsize:D }
+              { \dim_set_eq:NN \l_poster_w_dim \tex_hsize:D }
+              { }
+          }
+        \dim_compare:nNnTF { \l_poster_w_dim } < { 3cm }
+          { \dim_set:Nn \l_poster_w_dim { 3cm } }
+          { }
+      }
+    \tl_put_right:Nx \l_poster_ps_tl
+      { ~ \dim_use:N \l_poster_in_dim ~ \dim_use:N \l_poster_w_dim }
+  }
+
+\AddToHook { para/before } { \poster_apply_parshape: }
+\ExplSyntaxOff
+
+% Math tracks poster text sizes so formulas remain readable at 1--2 m.
+\DeclareMathSizes{16}{16}{12}{10}
+\DeclareMathSizes{18}{18}{14}{11}
+\DeclareMathSizes{22}{22}{16}{12}
+\DeclareMathSizes{24}{24}{18}{14}
+\DeclareMathSizes{26}{26}{20}{16}
+\DeclareMathSizes{28}{28}{21}{16}
+\DeclareMathSizes{32}{32}{24}{18}
+\DeclareMathSizes{36}{36}{27}{20}
+\DeclareMathSizes{42}{42}{32}{24}
+\DeclareMathSizes{84}{84}{63}{50}
+
+\definecolor{PosterNavy}{HTML}{102A43}
+\definecolor{PosterBlue}{HTML}{16697A}
+\definecolor{PosterBurgundy}{HTML}{5C1E2E}
+\definecolor{PosterGold}{HTML}{A6843D}
+\definecolor{PosterInk}{HTML}{243B53}
+\definecolor{PosterMuted}{HTML}{526777}
+\definecolor{PosterPaper}{HTML}{F3EDE4}
+\definecolor{PosterCard}{HTML}{FFFFFF}
+
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{normal text}{fg=PosterInk,bg=PosterPaper}
+\setbeamercolor{itemize item}{fg=PosterInk}
+\setbeamercolor{itemize subitem}{fg=PosterInk}
+\setbeamercolor{itemize subsubitem}{fg=PosterInk}
+\setbeamercolor{enumerate item}{fg=PosterInk}
+\setbeamercolor{enumerate subitem}{fg=PosterInk}
+\setbeamercolor{enumerate subsubitem}{fg=PosterInk}
+\setbeamerfont{normal text}{size=\fontsize{32}{40}\selectfont}
+\setbeamerfont{itemize/enumerate body}{size=\fontsize{32}{40}\selectfont}
+
+\newcommand{\blocktitle}[2]{%
+  {\color{#1}\bfseries\fontsize{44}{50}\selectfont #2\par}%
+  \vspace{0.4cm}%
+  {\color{#1}\rule{6.4cm}{3pt}\par}%
+  \vspace{0.7cm}%
+}
+
+\newcommand{\sectionhead}[1]{%
+  {\color{PosterNavy}\bfseries\fontsize{34}{40}\selectfont #1\par}%
+}
+
+\newcommand{\keyterm}[1]{\textbf{\color{PosterGold}#1}}
+
+\newcommand{\posterblock}[5]{%
+  \node[
+    anchor=north west,
+    inner sep=0pt
+  ] at ([xshift=#1,yshift=#2]current page.north west) {%
+    \begin{minipage}[t][#4][t]{#3}
+      \vspace{0.5cm}
+      \hspace{0.45cm}
+      \begin{minipage}[t]{\dimexpr#3-0.9cm\relax}
+        \fontsize{32}{40}\selectfont
+        \posterwrapon
+        #5
+        \posterwrapoff
+      \end{minipage}
+    \end{minipage}%
+  };
+}
+
+\begin{document}
+\begin{frame}[plain]
+\begin{tikzpicture}[remember picture,overlay]
+  % Poster canvas and high-contrast title band.
+  \fill[PosterPaper] (current page.south west) rectangle (current page.north east);
+  \fill[PosterNavy]
+    (current page.north west)
+    rectangle ([yshift=-15.90cm]current page.north east);
+  \fill[PosterBurgundy]
+    ([yshift=-15.90cm]current page.north west)
+    rectangle ([yshift=-16.45cm]current page.north east);
+
+  \node[
+    anchor=north,
+    text width=67cm,
+    align=center,
+    text=white,
+    inner sep=0pt
+  ] at ([yshift=-2.8cm]current page.north) {%
+    {\bfseries\fontsize{84}{92}\selectfont
+      Llamanujan: an LLM-based Mathematical\\[-0.12cm]
+      Conjecture Generation System\par}
+    \vspace{1.2cm}
+    {\bfseries\fontsize{36}{42}\selectfont
+      Xiang Chen \& Huanhuan Xia\par}
+    \vspace{0.18cm}
+    {\fontsize{36}{42}\selectfont
+      Zhongguancun Academy \&
+      Zhongguancun Institute of Artificial Intelligence,
+      Beijing, China\par}
+    \vspace{0.14cm}
+    {\fontsize{36}{42}\selectfont
+      chenxiang@bza.edu.cn \&
+      huanhuanxia@zgci.ac.cn\par}
+  };
+
+  % Upper-left: motivation.
+  \posterblock{4.0cm}{-19.7cm}{30.3cm}{33.4cm}{%
+    \blocktitle{PosterBurgundy}{Motivation}
+    Mathematics advances through a repeated cycle of
+    \keyterm{intuition}, \keyterm{experimentation}, and
+    \keyterm{verification}. Ramanujan exemplified this process:
+    he combined extensive memory, rapid computation, and pattern
+    recognition to move from striking examples to conjectures.
+
+    \vspace{0.9cm}
+    Existing AI systems often emphasize either large-scale search,
+    theorem proving, or language-model reasoning. Llamanujan asks
+    whether these modes can instead support one evolving population
+    of mathematical claims.
+
+    \vspace{0.9cm}
+    \begin{center}
+      \color{PosterNavy}\bfseries\fontsize{32}{38}\selectfont
+      Can a system start from one formula,\\
+      discover the structure behind it,\\
+      and choose its own next questions?
+    \end{center}
+
+    \vspace{0.75cm}
+    The engine is designed to be domain-independent: its search
+    architecture does not encode a mathematical destination or a
+    preferred domain. Instead, evidence from formal and numerical
+    tools determines which directions the model sees next.
+  }
+
+  % Upper-right: related work.
+  \posterblock{40.7cm}{-19.7cm}{30.3cm}{33.4cm}{%
+    \blocktitle{PosterBurgundy}{Related Work}
+    \sectionhead{Conjecture and Discovery}
+
+    \vspace{0.45cm}
+    \textbf{Conjectures:} Graffiti, HR, Minimo, CPL, STP,
+    MoonShine, and FERMAT.
+
+    \vspace{0.28cm}
+    \textbf{Algorithms:} FunSearch and AlphaEvolve.
+
+    \vspace{0.28cm}
+    \textbf{Formula search:} Ramanujan Machine and RAMA.
+
+    \vspace{0.75cm}
+    \sectionhead{Proof and Resolution}
+
+    \vspace{0.45cm}
+    \textbf{Fine-tuned models:} DeepSeek-Prover, Goedel-Prover,
+    and Kimina-Prover.
+
+    \vspace{0.28cm}
+    \textbf{Agentic systems:} ReProver, AlphaProof,
+    Numina-Lean-Agent, Archon and Rethlas, and Apollo.
+
+    \vspace{0.28cm}
+    \textbf{Domain-specific systems:} AlphaGeometry and Iteris.
+
+    \vspace{0.75cm}
+    \sectionhead{Knowledge Bases, Benchmarks, and Retrieval}
+
+    \vspace{0.45cm}
+    Mathlib, Matlas, LeanSearch, LeanDojo, and MiniF2F support
+    formal knowledge access, retrieval, training, and evaluation.
+  }
+
+  % Lower-left: methodology.
+  \posterblock{4.0cm}{-57.0cm}{30.3cm}{42.5cm}{%
+    \blocktitle{PosterBurgundy}{Methodology}
+    Llamanujan is a \keyterm{population-based optimizer}. Each round:
+
+    \vspace{0.45cm}
+    \begin{enumerate}
+      \setlength{\itemsep}{0.55cm}
+      \item elaborates the current conjectures in Lean;
+      \item tests them with numerical experiments;
+      \item executes local symbolic search and the previous round's
+        structural-search plans;
+      \item sends the accumulated evidence to one LLM call;
+      \item scores and selects falsifiable successors.
+    \end{enumerate}
+
+    \vspace{0.65cm}
+    \begin{center}
+    \begingroup
+    \posterwrapoff
+    \resizebox{\linewidth}{!}{%
+    \includegraphics{llamanujan_architecture.pdf}%
+    }
+    \endgroup
+    \end{center}
+
+    \vspace{0.6cm}
+    New claims are checked for \emph{well-formedness}, not assumed
+    true. Proof-preserving rewrites are formally derived from their
+    parents and retained as evidence rather than counted as new
+    conjectures.
+
+    \vspace{0.7cm}
+    A conjecture enters the persistent Notebook only when
+    \keyterm{correctness}, \keyterm{novelty}, \keyterm{simplicity},
+    and \keyterm{mathematical value} all pass their thresholds.
+  }
+
+  % Lower-right: preliminary results.
+  \posterblock{40.7cm}{-57.0cm}{30.3cm}{42.5cm}{%
+    \blocktitle{PosterBurgundy}{Preliminary Results}
+    \sectionhead{Starting point and setting}
+
+    \vspace{0.35cm}
+    We supplied only \keyterm{Ramanujan's constant},
+    \[
+      \begin{aligned}
+      e^{\pi\sqrt{163}}
+        &=262537412640768743.999999999999250\ldots\\
+        &\approx 640320^3+744.
+      \end{aligned}
+    \]
+    \textbf{Setting:} 20 rounds with
+    \texttt{deepseek-v4-pro-0813}, using one LLM call per round and
+    no prescribed target family or mathematical destination.
+
+    \vspace{0.55cm}
+    From this isolated near-integer, the system progressively expanded
+    the research program around one shared modular mechanism.
+
+    \vspace{0.55cm}
+    \sectionhead{1. A neighbouring Heegner family}
+    \[
+      (d,N_d)\in\{(19,96),(43,960),(67,5280),(163,640320)\}.
+    \]
+
+    \vspace{0.35cm}
+    \sectionhead{2. The leading \(j\)-expansion correction}
+    \[
+      e^{\pi\sqrt d}
+      \approx N_d^3+744-196884\,e^{-\pi\sqrt d}.
+    \]
+    The residuals are approximately \(2.74\times10^{-5}\) at
+    \(d=19\) and \(3.12\times10^{-28}\) at \(d=163\); both track
+    the next term \(21493760\,e^{-2\pi\sqrt d}\).
+
+    \vspace{0.55cm}
+    \sectionhead{3. An equivalent fixed-point form}
+    \[
+      e^{\pi\sqrt d}\approx
+      \frac{A_d+\sqrt{A_d^2-4\cdot196884}}{2},
+      \qquad A_d=N_d^3+744.
+    \]
+    This is the attracting fixed point of \(x=A_d-196884/x\).
+    Across the four classical pairs, its residuals include
+    \(2.75\times10^{-11}\) at \(d=43\) and
+    \(9.92\times10^{-16}\) at \(d=67\).
+  }
+
+  % Central visual anchor.
+  \coordinate (portrait) at ([yshift={-\portraitFromNorth}]current page.north);
+  \node[
+    anchor=center,
+    inner sep=0pt
+  ] at (portrait) {%
+    \begin{tikzpicture}
+      \clip (10.2cm,10.2cm) circle[radius=10.2cm];
+      \node[anchor=south west,inner sep=0pt] at (0,0) {%
+        \includegraphics[width=20.4cm,height=20.4cm]{../../assets/Llamanujan.png}};
+    \end{tikzpicture}%
+  };
+  \draw[PosterBurgundy,line width=0.10cm]
+    (portrait) circle[radius=10.60cm];
+  \draw[PosterBurgundy,line width=0.07cm]
+    (portrait) circle[radius=12.90cm];
+  \draw[PosterBurgundy,line width=0.14cm]
+    (portrait) circle[radius=13.355cm];
+  % Wider band. Serif inscription, with clear space inside both circles.
+  % Intuition faces outward. Derivation and Experimentation face inward.
+  \path[
+    decorate,
+    decoration={
+      text along path,
+      text={|\rmfamily\bfseries\fontsize{50}{56}\selectfont\color{PosterBurgundy}|Intuition},
+      text align=center,
+      raise=-1.89cm
+    }
+  ] (portrait) ++(118:12.90cm) arc [start angle=118, end angle=62, radius=12.90cm];
+  \path[
+    decorate,
+    decoration={
+      text along path,
+      text={|\rmfamily\bfseries\fontsize{50}{56}\selectfont\color{PosterBurgundy}|Derivation},
+      text align=center,
+      raise=0.69cm
+    }
+  ] (portrait) ++(178:12.90cm) arc [start angle=178, end angle=242, radius=12.90cm];
+  \path[
+    decorate,
+    decoration={
+      text along path,
+      text={|\rmfamily\bfseries\fontsize{50}{56}\selectfont\color{PosterBurgundy}|Experimentation},
+      text align=center,
+      raise=0.69cm
+    }
+  ] (portrait) ++(290:12.90cm) arc [start angle=290, end angle=370, radius=12.90cm];
+
+  % Footer band with acknowledgments and affiliation mark.
+  \fill[PosterBurgundy]
+    (current page.south west)
+    rectangle ([yshift=5.35cm]current page.south east);
+  \fill[PosterNavy]
+    (current page.south west)
+    rectangle ([yshift=4.8cm]current page.south east);
+  \node[
+    anchor=west,
+    inner sep=0pt,
+    text=white,
+    align=left,
+    text width=38cm
+  ] at ([xshift=2.0cm,yshift=2.4cm]current page.south west) {%
+    {\bfseries\fontsize{32}{38}\selectfont Acknowledgment\par}
+    \vspace{0.18cm}
+    {\fontsize{26}{32}\selectfont
+      This work was supported by Zhongguancun Academy
+      under Grant No.\ XTS0030.\par}
+  };
+  \node[
+    anchor=east,
+    inner sep=0pt
+  ] at ([xshift=-2.0cm,yshift=2.4cm]current page.south east) {%
+    \includegraphics[height=3.4cm]{../assets/affiliation.png}};
+\end{tikzpicture}
+\end{frame}
+\end{document}

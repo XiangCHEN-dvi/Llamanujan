@@ -274,7 +274,7 @@ class PersistentLeanServer:
             "initialize",
             {
                 "processId": os.getpid(),
-                "clientInfo": {"name": "llamanujan", "version": "0.2.0"},
+                "clientInfo": {"name": "llamanujan", "version": "0.3.0"},
                 "rootPath": str(self.root),
                 "rootUri": self.root.as_uri(),
                 "capabilities": {
