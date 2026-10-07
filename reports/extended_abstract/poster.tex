@@ -226,7 +226,7 @@
     inner sep=0pt
   ] at ([yshift=-2.8cm]current page.north) {%
     {\bfseries\fontsize{84}{92}\selectfont
-      Llamanujan: an LLM-based Mathematical\\[-0.12cm]
+      Llamanujan: An LLM-Based Mathematical\\[-0.12cm]
       Conjecture Generation System\par}
     \vspace{1.2cm}
     {\bfseries\fontsize{36}{42}\selectfont
@@ -243,86 +243,68 @@
   };
 
   % Upper-left: motivation.
-  \posterblock{4.0cm}{-19.7cm}{30.3cm}{33.4cm}{%
+  \posterblock{4.0cm}{-17.7cm}{30.3cm}{33.4cm}{%
     \blocktitle{PosterBurgundy}{Motivation}
-    Mathematics advances through a repeated cycle of
-    \keyterm{intuition}, \keyterm{experimentation}, and
-    \keyterm{verification}. Ramanujan exemplified this process:
-    he combined extensive memory, rapid computation, and pattern
-    recognition to move from striking examples to conjectures.
+    Srinivasa Ramanujan was an extraordinary Indian mathematician and remains an \keyterm{enduring emblem of mathematical intuition}. He discovered thousands of formulas and identities, and made profound contributions to number theory, infinite series, and continued fractions.
 
-    \vspace{0.9cm}
-    Existing AI systems often emphasize either large-scale search,
-    theorem proving, or language-model reasoning. Llamanujan asks
-    whether these modes can instead support one evolving population
-    of mathematical claims.
+    \vspace{0.55cm}
 
-    \vspace{0.9cm}
-    \begin{center}
-      \color{PosterNavy}\bfseries\fontsize{32}{38}\selectfont
-      Can a system start from one formula,\\
-      discover the structure behind it,\\
-      and choose its own next questions?
-    \end{center}
-
-    \vspace{0.75cm}
-    The engine is designed to be domain-independent: its search
-    architecture does not encode a mathematical destination or a
-    preferred domain. Instead, evidence from formal and numerical
-    tools determines which directions the model sees next.
+    The working style of Ramanujan offers a very inspiring example for LLM-based mathematical discovery:
+    \begin{itemize}
+      \item \keyterm{strong intuition}
+      \item \keyterm{massive computation}
+      \item \keyterm{extensive memory}
+      \item \keyterm{pattern recognition}
+    \end{itemize}
+    enabling the study to move rapidly from examples to conjectures, with rigorous verification often following afterwards.
   }
 
   % Upper-right: related work.
-  \posterblock{40.7cm}{-19.7cm}{30.3cm}{33.4cm}{%
+  \posterblock{40.7cm}{-17.7cm}{30.3cm}{33.4cm}{%
     \blocktitle{PosterBurgundy}{Related Work}
     \sectionhead{Conjecture and Discovery}
 
     \vspace{0.45cm}
-    \textbf{Conjectures:} Graffiti, HR, Minimo, CPL, STP,
-    MoonShine, and FERMAT.
-
-    \vspace{0.28cm}
-    \textbf{Algorithms:} FunSearch and AlphaEvolve.
-
-    \vspace{0.28cm}
-    \textbf{Formula search:} Ramanujan Machine and RAMA.
+    Early systems such as Graffiti and HR automated conjecture
+    generation and theory formation; Minimo, CPL, STP, MoonShine,
+    and FERMAT extend this line with learned or LLM-guided
+    exploration. FunSearch and AlphaEvolve cast discovery as program
+    search, while the Ramanujan Machine and RAMA target formula
+    discovery.
 
     \vspace{0.75cm}
     \sectionhead{Proof and Resolution}
 
     \vspace{0.45cm}
-    \textbf{Fine-tuned models:} DeepSeek-Prover, Goedel-Prover,
-    and Kimina-Prover.
-
-    \vspace{0.28cm}
-    \textbf{Agentic systems:} ReProver, AlphaProof,
-    Numina-Lean-Agent, Archon and Rethlas, and Apollo.
-
-    \vspace{0.28cm}
-    \textbf{Domain-specific systems:} AlphaGeometry and Iteris.
+    Formal proving has progressed from learned provers such as
+    DeepSeek-Prover, Goedel-Prover, and Kimina-Prover to proof-search
+    and agentic systems including ReProver, AlphaProof,
+    Numina-Lean-Agent, Archon, Rethlas, and Apollo. AlphaGeometry and
+    Iteris broaden this landscape through geometry-specific reasoning
+    and iterative computational-mathematics research.
 
     \vspace{0.75cm}
     \sectionhead{Knowledge Bases, Benchmarks, and Retrieval}
 
     \vspace{0.45cm}
-    Mathlib, Matlas, LeanSearch, LeanDojo, and MiniF2F support
-    formal knowledge access, retrieval, training, and evaluation.
+    Mathlib supplies formal knowledge; Matlas and LeanSearch retrieve
+    it; LeanDojo connects learning with proof environments; and
+    MiniF2F provides a shared evaluation benchmark.
   }
 
   % Lower-left: methodology.
   \posterblock{4.0cm}{-57.0cm}{30.3cm}{42.5cm}{%
     \blocktitle{PosterBurgundy}{Methodology}
-    Llamanujan is a \keyterm{population-based optimizer}. Each round:
+    Llamanujan follows a \keyterm{population-based optimization architecture}. Within each round, the system:
 
     \vspace{0.45cm}
     \begin{enumerate}
       \setlength{\itemsep}{0.55cm}
       \item elaborates the current conjectures in Lean;
       \item tests them with numerical experiments;
-      \item executes local symbolic search and the previous round's
-        structural-search plans;
+      \item executes local symbolic search;
       \item sends the accumulated evidence to one LLM call;
-      \item scores and selects falsifiable successors.
+      \item scores and selects successors.
     \end{enumerate}
 
     \vspace{0.65cm}
@@ -336,7 +318,7 @@
     \end{center}
 
     \vspace{0.6cm}
-    New claims are checked for \emph{well-formedness}, not assumed
+    New claims are checked for well-formedness, not assumed
     true. Proof-preserving rewrites are formally derived from their
     parents and retained as evidence rather than counted as new
     conjectures.
@@ -347,13 +329,10 @@
     and \keyterm{mathematical value} all pass their thresholds.
   }
 
-  % Lower-right: preliminary results.
+  % Lower-right: preliminary case study.
   \posterblock{40.7cm}{-57.0cm}{30.3cm}{42.5cm}{%
-    \blocktitle{PosterBurgundy}{Preliminary Results}
-    \sectionhead{Starting point and setting}
-
-    \vspace{0.35cm}
-    We supplied only \keyterm{Ramanujan's constant},
+    \blocktitle{PosterBurgundy}{Preliminary Case Study}
+    Seeded with \keyterm{Ramanujan's constant},
     \[
       \begin{aligned}
       e^{\pi\sqrt{163}}
@@ -361,41 +340,43 @@
         &\approx 640320^3+744.
       \end{aligned}
     \]
-    \textbf{Setting:} 20 rounds with
+    Settings: 20 rounds with
     \texttt{deepseek-v4-pro-0813}, using one LLM call per round and
-    no prescribed target family or mathematical destination.
+    no prescribed target.
 
     \vspace{0.55cm}
     From this isolated near-integer, the system progressively expanded
     the research program around one shared modular mechanism.
 
     \vspace{0.55cm}
-    \sectionhead{1. A neighbouring Heegner family}
+    {1. A neighboring Heegner family}
     \[
       (d,N_d)\in\{(19,96),(43,960),(67,5280),(163,640320)\}.
     \]
 
     \vspace{0.35cm}
-    \sectionhead{2. The leading \(j\)-expansion correction}
+    {2. The leading \(j\)-expansion correction}
     \[
       e^{\pi\sqrt d}
       \approx N_d^3+744-196884\,e^{-\pi\sqrt d}.
     \]
-    The residuals are approximately \(2.74\times10^{-5}\) at
-    \(d=19\) and \(3.12\times10^{-28}\) at \(d=163\); both track
-    the next term \(21493760\,e^{-2\pi\sqrt d}\).
 
     \vspace{0.55cm}
-    \sectionhead{3. An equivalent fixed-point form}
+    {3. An equivalent fixed-point form}
     \[
       e^{\pi\sqrt d}\approx
       \frac{A_d+\sqrt{A_d^2-4\cdot196884}}{2},
       \qquad A_d=N_d^3+744.
     \]
     This is the attracting fixed point of \(x=A_d-196884/x\).
-    Across the four classical pairs, its residuals include
-    \(2.75\times10^{-11}\) at \(d=43\) and
-    \(9.92\times10^{-16}\) at \(d=67\).
+
+    \vspace{0.75cm}
+
+    \keyterm{Takeaways:}
+    \begin{itemize}
+      \item Llamanujan takes formal and numerical methods for local experiments, while the LLM controls the global research direction.
+      \item The workflow can recover the general structure from a single mathematical formula, and autonomously generate and test related conjectures.
+    \end{itemize}
   }
 
   % Central visual anchor.
