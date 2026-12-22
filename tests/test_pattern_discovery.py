@@ -6,16 +6,15 @@ from decimal import Decimal, localcontext
 from fractions import Fraction
 from pathlib import Path
 
-from llamanujan.formal import LeanResult, MathlibDeclaration
-from llamanujan.formula_families import PolynomialLeanAdapter
+from llamanujan.formula_families import PolynomialAdapter
 from llamanujan.knowledge import KnowledgeIndex, KnowledgeRecord
-from llamanujan.lean_discovery import (
-    LeanCandidateAssessment,
-    LeanConjecture,
-    LeanDiscoveryEngine,
-    LeanProposition,
+from llamanujan.discovery import (
+    CandidateAssessment,
+    Conjecture,
+    DiscoveryEngine,
+    Proposition,
 )
-from llamanujan.lean_llm import LeanRoundDirective
+from llamanujan.director import RoundDirective
 from llamanujan.pattern_discovery import (
     DiscoveryGraph,
     ParameterRange,
@@ -131,7 +130,7 @@ class PatternDiscoveryTests(unittest.TestCase):
 
         self.assertEqual(restored.to_dict(), graph.to_dict())
 
-    def test_polynomial_family_compiles_to_denominator_cleared_lean(self) -> None:
+    def test_polynomial_family_compiles_to_denominator_cleared_equation(self) -> None:
         dataset = run_exact_experiment(
             "successive_cubes",
             lambda n: (n + 1) ** 3 - n**3,
@@ -139,24 +138,24 @@ class PatternDiscoveryTests(unittest.TestCase):
         )
         discovery = discover_polynomial(dataset)
 
-        conjecture = PolynomialLeanAdapter("(n + 1) ^ 3 - n ^ 3").supported_conjecture(
+        conjecture = PolynomialAdapter("(n + 1) ** 3 - n ** 3").supported_conjecture(
             discovery, name="successive_cube_polynomial"
         )
 
         self.assertIn("algorithmic-polynomial", conjecture.transformation)
-        self.assertIn("3 * n ^ 2", conjecture.statement.rhs)
-        self.assertIn("∀ (n : ℤ)", conjecture.statement.render_definition())
+        self.assertIn("3 * n ** 2", conjecture.statement.rhs)
+        self.assertEqual(conjecture.validate().status, "validated")
 
 
 class KnowledgeIndexTests(unittest.TestCase):
-    def test_hybrid_search_combines_text_and_formal_symbols(self) -> None:
+    def test_hybrid_search_combines_text_and_symbolic_structure(self) -> None:
         index = KnowledgeIndex(
             (
                 KnowledgeRecord(
-                    "Nat.add_comm", "mathlib", "natural addition commutative a + b = b + a", ("+", "="),
+                    "Nat.add_comm", "reference", "natural addition commutative a + b = b + a", ("+", "="),
                 ),
                 KnowledgeRecord(
-                    "Nat.mul_comm", "mathlib", "natural multiplication commutative a * b = b * a", ("*", "="),
+                    "Nat.mul_comm", "reference", "natural multiplication commutative a * b = b * a", ("*", "="),
                 ),
             )
         )
@@ -166,17 +165,6 @@ class KnowledgeIndexTests(unittest.TestCase):
         self.assertEqual(hits[0].record.id, "Nat.add_comm")
         self.assertIn("+", hits[0].matched_symbols)
 
-    def test_adds_mathlib_declarations(self) -> None:
-        index = KnowledgeIndex()
-        index.add_mathlib((MathlibDeclaration("Nat.Prime", "Nat.Prime : Nat → Prop"),))
-        self.assertEqual(index.search("prime natural", limit=1)[0].record.id, "Nat.Prime")
-
-
-class FakeVerifier:
-    def verify(self, declaration: str, *, imports: tuple[str, ...]) -> LeanResult:
-        return LeanResult(("fake",), 0, "", "")
-
-
 class ContextCapturingLLM:
     def __init__(self) -> None:
         self.contexts = []
@@ -184,9 +172,9 @@ class ContextCapturingLLM:
     def optimize_round(self, candidates, context, *, invalid=()):
         del invalid
         self.contexts.append(context)
-        return LeanRoundDirective(
+        return RoundDirective(
             assessments=tuple(
-                LeanCandidateAssessment(
+                CandidateAssessment(
                     item.identifier, 0.5, False, "Context capture only."
                 )
                 for item in candidates
@@ -201,17 +189,16 @@ class KnowledgePipelineTests(unittest.TestCase):
         )
         llm = ContextCapturingLLM()
         with tempfile.TemporaryDirectory() as directory:
-            report = LeanDiscoveryEngine(
-                Path(directory) / "lean.json",
-                verifier=FakeVerifier(),  # type: ignore[arg-type]
+            report = DiscoveryEngine(
+                Path(directory) / "sympy.json",
                 llm=llm,  # type: ignore[arg-type]
                 knowledge_index=index,
                 llm_goal="Discover an addition identity",
-            ).discover((LeanConjecture(LeanProposition("seed", "∀ n : ℕ, n + 0 = n")),))
+            ).discover((Conjecture(Proposition("seed", "1 + 0 == 1")),))
 
         self.assertEqual(report.knowledge_hits, ("known-add",))
         self.assertTrue(llm.contexts)
-        self.assertIn("known-add", llm.contexts[0].mathlib_context[0])
+        self.assertIn("known-add", llm.contexts[0].knowledge_context[0])
 
 
 if __name__ == "__main__":

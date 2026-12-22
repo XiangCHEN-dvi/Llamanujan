@@ -6,28 +6,26 @@ import unittest
 from pathlib import Path
 from typing import Any, Mapping
 
-from llamanujan.formal import LeanResult, LeanTimeoutError, MathlibDeclaration
-from llamanujan.lean_discovery import (
-    LeanBinder,
-    LeanApproximation,
-    LeanCandidateAssessment,
-    LeanConjecture,
-    LeanCorrelation,
-    LeanDiscoveryEngine,
-    LeanEquation,
-    LeanNotebook,
-    LeanProposition,
-    LeanTransformationPlan,
+from llamanujan.discovery import (
+    Binder,
+    Approximation,
+    CandidateAssessment,
+    Conjecture,
+    Correlation,
+    DiscoveryEngine,
+    Equation,
+    Notebook,
+    Proposition,
+    TransformationPlan,
     SymmetryTransformation,
 )
-from llamanujan.lean_llm import (
-    LLMResponseError,
-    LeanLLMContext,
-    LeanRoundDirective,
-    OpenAICompatibleLeanLLM,
+from llamanujan.director import (
+    LLMContext,
+    RoundDirective,
+    OpenAICompatibleLLM,
     _is_substantive_jump,
 )
-from llamanujan.lean_experiments import NumericalEvidence
+from llamanujan.experiments import NumericalEvidence
 from llamanujan.llm import (
     LLMTransientError,
     LLMTruncatedResponseError,
@@ -111,11 +109,11 @@ class RoundRecordingTransport:
                 "kind": "proposition",
                 "name": "next_round",
                 "binders": [],
-                "proposition": "1 + 1 = 2",
+                "proposition": "1 + 1 == 2",
                 "novelty_mechanism": "Reverse the observed implication into a characterization.",
                 "falsification_condition": "A counterexample falsifies the characterization.",
                 "experiment": {
-                    "kind": "bounded_counterexample",
+                    "kind": "exact_finite",
                     "parameters": {},
                     "description": "Search a bounded domain for a counterexample."
                 },
@@ -362,26 +360,26 @@ class OpenAICompatibleClientTests(unittest.TestCase):
         self.assertEqual(calls, 3)
 
 
-class LeanLLMTests(unittest.TestCase):
+class LLMTests(unittest.TestCase):
     def test_structural_jump_rejects_constant_substitution(self) -> None:
-        source = LeanApproximation(
+        source = Approximation(
             "source",
-            "Real.exp (Real.pi * Real.sqrt (163 : ℝ))",
-            "(640320 : ℝ) ^ 3 + 744",
-            "1 / 10 ^ 12",
+            "exp(pi * sqrt(163))",
+            "(640320) ** 3 + 744",
+            "1 / 10 ** 12",
         )
-        constant_substitution = LeanApproximation(
+        constant_substitution = Approximation(
             "constant_substitution",
-            "Real.exp (Real.pi * Real.sqrt (67 : ℝ))",
-            "(5280 : ℝ) ^ 3 + 744",
-            "1 / 10 ^ 5",
+            "exp(pi * sqrt(67))",
+            "(5280) ** 3 + 744",
+            "1 / 10 ** 5",
         )
-        family = LeanApproximation(
+        family = Approximation(
             "family",
-            "Real.exp (Real.pi * Real.sqrt (d : ℝ))",
+            "exp(pi * sqrt(d))",
             "f d",
             "epsilon d",
-            binders=(LeanBinder("d", "ℕ"),),
+            binders=(Binder("d", "natural"),),
             assumptions=("d > 0",),
         )
 
@@ -403,16 +401,15 @@ class LeanLLMTests(unittest.TestCase):
         )
 
     def test_deepseek_style_response_is_normalized_without_provider_special_case(self) -> None:
-        source = LeanConjecture(
-            LeanApproximation(
+        source = Conjecture(
+            Approximation(
                 "ramanujan_seed",
-                "Real.exp (Real.pi * Real.sqrt (163 : ℝ))",
-                "(640320 : ℝ) ^ 3 + (744 : ℝ)",
-                "(1 : ℝ) / 10 ^ 12",
+                "exp(pi * sqrt(163))",
+                "(640320) ** 3 + (744)",
+                "(1) / 10 ** 12",
             )
         )
         response = {
-            "database_queries": [],
             "assessments": [{
                 "id": source.identifier,
                 "interestingness_score": 0.8,
@@ -454,30 +451,30 @@ class LeanLLMTests(unittest.TestCase):
                 "name": "q_corrected",
                 "binders": [],
                 "assumptions": [],
-                "lhs": "Real.exp (Real.pi * Real.sqrt (163 : ℝ))",
+                "lhs": "exp(pi * sqrt(163))",
                 "rhs": (
-                    "(640320 : ℝ) ^ 3 + (744 : ℝ) - (196884 : ℝ) * "
-                    "Real.exp (-(Real.pi * Real.sqrt (163 : ℝ)))"
+                    "(640320) ** 3 + (744) - (196884) * "
+                    "exp(-(pi * sqrt(163)))"
                 ),
                 "experiment": {
                     "kind": "real_approximation",
                     "parameters": {
-                        "lhs": "Real.exp (Real.pi * Real.sqrt (163 : ℝ))",
+                        "lhs": "exp(pi * sqrt(163))",
                         "rhs": (
-                            "(640320 : ℝ) ^ 3 + (744 : ℝ) - (196884 : ℝ) * "
-                            "Real.exp (-(Real.pi * Real.sqrt (163 : ℝ)))"
+                            "(640320) ** 3 + (744) - (196884) * "
+                            "exp(-(pi * sqrt(163)))"
                         ),
-                        "tolerance": "(1 : ℝ) / 10 ^ 18",
+                        "tolerance": "(1) / 10 ** 18",
                     },
-                    "description": "Test the exact formal expressions.",
+                    "description": "Test the symbolic expressions.",
                 },
             }],
         }
         client, _ = make_client(json.dumps(response))
 
-        directive = OpenAICompatibleLeanLLM(client).optimize_round(
+        directive = OpenAICompatibleLLM(client).optimize_round(
             (source,),
-            LeanLLMContext(
+            LLMContext(
                 generation=0,
                 selected=(source,),
                 max_candidates=4,
@@ -491,15 +488,14 @@ class LeanLLMTests(unittest.TestCase):
         self.assertEqual(dict(directive.plans[0].parameters)["symbolic_operators"], "[]")
         self.assertEqual(len(directive.next_candidates), 1)
         statement = directive.next_candidates[0].statement
-        self.assertIsInstance(statement, LeanApproximation)
-        self.assertEqual(statement.tolerance, "(1 : ℝ) / 10 ^ 18")
+        self.assertIsInstance(statement, Approximation)
+        self.assertEqual(statement.tolerance, "(1) / 10 ** 18")
         self.assertTrue(any("promoted matching" in item for item in directive.warnings))
         self.assertTrue(any("unknown candidate" in item for item in directive.warnings))
 
     def test_missing_approximation_tolerance_is_not_promoted_on_expression_mismatch(self) -> None:
-        source = LeanConjecture(LeanProposition("source", "True"))
+        source = Conjecture(Proposition("source", "True"))
         response = {
-            "database_queries": [],
             "assessments": [{
                 "id": source.identifier,
                 "interestingness_score": 0.8,
@@ -540,9 +536,9 @@ class LeanLLMTests(unittest.TestCase):
         }
         client, _ = make_client(json.dumps(response))
 
-        directive = OpenAICompatibleLeanLLM(client).optimize_round(
+        directive = OpenAICompatibleLLM(client).optimize_round(
             (source,),
-            LeanLLMContext(
+            LLMContext(
                 generation=0,
                 selected=(source,),
                 numerical_evidence=(
@@ -554,10 +550,9 @@ class LeanLLMTests(unittest.TestCase):
         self.assertEqual(directive.next_candidates, ())
         self.assertTrue(any("tolerance" in item for item in directive.warnings))
 
-    def test_lean_binder_shorthand_expands_multiple_names(self) -> None:
-        source = LeanConjecture(LeanProposition("source", "True"))
+    def test_sympy_binder_shorthand_expands_multiple_names(self) -> None:
+        source = Conjecture(Proposition("source", "True"))
         response = {
-            "database_queries": [],
             "assessments": [{
                 "id": source.identifier,
                 "interestingness_score": 0.8,
@@ -585,10 +580,10 @@ class LeanLLMTests(unittest.TestCase):
                 "plan_operation": "family",
                 "kind": "proposition",
                 "name": "family",
-                "binders": ["d b : ℕ"],
-                "proposition": "d = d ∧ b = b",
+                "binders": ["d b : natural"],
+                "proposition": "d == d and b == b",
                 "experiment": {
-                    "kind": "lean_finite",
+                    "kind": "exact_finite",
                     "parameters": {},
                     "description": "Test.",
                 },
@@ -596,9 +591,9 @@ class LeanLLMTests(unittest.TestCase):
         }
         client, _ = make_client(json.dumps(response))
 
-        directive = OpenAICompatibleLeanLLM(client).optimize_round(
+        directive = OpenAICompatibleLLM(client).optimize_round(
             (source,),
-            LeanLLMContext(
+            LLMContext(
                 generation=0,
                 selected=(source,),
                 numerical_evidence=(
@@ -609,13 +604,12 @@ class LeanLLMTests(unittest.TestCase):
 
         self.assertEqual(
             directive.next_candidates[0].statement.binders,
-            (LeanBinder("d", "ℕ"), LeanBinder("b", "ℕ")),
+            (Binder("d", "natural"), Binder("b", "natural")),
         )
 
     def test_malformed_correlations_do_not_discard_the_round(self) -> None:
-        candidate = LeanConjecture(LeanProposition("claim", "True"))
+        candidate = Conjecture(Proposition("claim", "True"))
         response = {
-            "database_queries": [],
             "assessments": [{
                 "id": candidate.identifier,
                 "interestingness_score": 0.7,
@@ -633,8 +627,8 @@ class LeanLLMTests(unittest.TestCase):
         }
         client, _ = make_client(json.dumps(response))
 
-        directive = OpenAICompatibleLeanLLM(client).optimize_round(
-            (candidate,), LeanLLMContext(generation=0, selected=(candidate,))
+        directive = OpenAICompatibleLLM(client).optimize_round(
+            (candidate,), LLMContext(generation=0, selected=(candidate,))
         )
 
         self.assertEqual(len(directive.assessments), 1)
@@ -642,16 +636,15 @@ class LeanLLMTests(unittest.TestCase):
         self.assertIn("correlations discarded", directive.warnings[0])
 
     def test_elementary_generalization_cannot_erase_source_structure(self) -> None:
-        source = LeanConjecture(
-            LeanEquation(
+        source = Conjecture(
+            Equation(
                 "source",
-                "Real.exp x",
+                "exp(x)",
                 "640320",
-                (LeanBinder("x", "ℝ"),),
+                (Binder("x", "real"),),
             )
         )
         response = {
-            "database_queries": [],
             "assessments": [{
                 "id": source.identifier,
                 "interestingness_score": 0.8,
@@ -680,15 +673,15 @@ class LeanLLMTests(unittest.TestCase):
                 "kind": "equation",
                 "name": "translation_identity",
                 "binders": [
-                    {"name": "x", "type": "ℝ"},
-                    {"name": "y", "type": "ℝ"},
-                    {"name": "z", "type": "ℝ"},
+                    {"name": "x", "type": "real"},
+                    {"name": "y", "type": "real"},
+                    {"name": "z", "type": "real"},
                 ],
                 "assumptions": [],
                 "lhs": "(x + z) - (y + z)",
                 "rhs": "x - y",
                 "experiment": {
-                    "kind": "lean_finite",
+                    "kind": "exact_finite",
                     "parameters": {},
                     "description": "Test rational samples.",
                 },
@@ -696,9 +689,9 @@ class LeanLLMTests(unittest.TestCase):
         }
         client, _ = make_client(json.dumps(response))
 
-        directive = OpenAICompatibleLeanLLM(client).optimize_round(
+        directive = OpenAICompatibleLLM(client).optimize_round(
             (source,),
-            LeanLLMContext(
+            LLMContext(
                 generation=0,
                 selected=(source,),
                 numerical_evidence=(
@@ -712,11 +705,11 @@ class LeanLLMTests(unittest.TestCase):
             any("structural signature" in warning for warning in directive.warnings)
         )
 
-    def test_unicode_lean_binder_is_accepted(self) -> None:
-        self.assertEqual(LeanBinder("ε", "ℝ").render(), "(ε : ℝ)")
+    def test_unicode_sympy_binder_is_accepted(self) -> None:
+        self.assertEqual(Binder("ε", "real").symbol.name, "ε")
 
     def test_round_optimizer_emits_a_numerical_test_successor(self) -> None:
-        candidate = LeanConjecture(LeanProposition("claim", "∀ n : ℕ, n = n"))
+        candidate = Conjecture(Proposition("claim", "1 == 1"))
         response = {
             "assessments": [{
                 "id": candidate.identifier,
@@ -740,9 +733,9 @@ class LeanLLMTests(unittest.TestCase):
                 "kind": "proposition",
                 "name": "claim_retested",
                 "binders": [],
-                "proposition": "∀ n : ℕ, n = n",
+                "proposition": "1 == 1",
                 "experiment": {
-                    "kind": "lean_finite",
+                    "kind": "exact_finite",
                     "parameters": {},
                     "description": "Check n below 100.",
                 },
@@ -750,9 +743,9 @@ class LeanLLMTests(unittest.TestCase):
         }
         client, transport = make_client(json.dumps(response))
 
-        directive = OpenAICompatibleLeanLLM(client).optimize_round(
+        directive = OpenAICompatibleLLM(client).optimize_round(
             (candidate,),
-            LeanLLMContext(
+            LLMContext(
                 generation=0,
                 selected=(candidate,),
                 minimum_next_candidates=1,
@@ -767,22 +760,6 @@ class LeanLLMTests(unittest.TestCase):
             '"minimum_next_candidates": 1',
             transport.calls[0][2]["messages"][1]["content"],
         )
-
-
-class FakeVerifier:
-    def verify(self, declaration: str, *, imports: tuple[str, ...]) -> LeanResult:
-        invalid = "badSymbol" in declaration
-        return LeanResult(
-            command=("fake-lean",),
-            returncode=1 if invalid else 0,
-            stdout="",
-            stderr="unknown identifier 'badSymbol'" if invalid else "",
-        )
-
-
-class TimeoutVerifier:
-    def verify(self, declaration: str, *, imports: tuple[str, ...]) -> LeanResult:
-        raise LeanTimeoutError("Lean exceeded the 120-second timeout")
 
 
 class UnsupportedNumericalEvaluator:
@@ -805,10 +782,10 @@ class AlwaysTestedEvaluator:
         return NumericalEvidence(conjecture.identifier, "tested", 10, evaluator=self.name)
 
 
-class FakeLeanLLM:
-    def optimize_round(self, candidates, context: LeanLLMContext, *, invalid=()):
+class FakeLLM:
+    def optimize_round(self, candidates, context: LLMContext, *, invalid=()):
         assessments = tuple(
-            LeanCandidateAssessment(
+            CandidateAssessment(
                 conjecture_id=candidate.identifier,
                 interestingness_score=0.8,
                 selected=True,
@@ -818,36 +795,36 @@ class FakeLeanLLM:
         )
         if invalid:
             source = invalid[0]
-            plan = LeanTransformationPlan(
+            plan = TransformationPlan(
                 source.identifier,
-                "repair_formalization",
+                "repair_expression",
                 1.0,
-                "Repair the invalid Lean representation.",
-                "Re-elaborate the repaired statement.",
+                "Repair the invalid SymPy representation.",
+                "Revalidate the repaired statement.",
                 strategy="transformation",
             )
-            repaired = LeanConjecture(
-                LeanProposition("repaired", "True"),
+            repaired = Conjecture(
+                Proposition("repaired", "True"),
                 generation=context.generation + 1,
                 parent_ids=(source.identifier,),
-                transformation="llm-transformation-repair_formalization",
+                transformation="llm-transformation-repair_expression",
                 evolution_strategy="transformation",
-                evolution_operation="repair_formalization",
+                evolution_operation="repair_expression",
                 source_kind="llm",
             )
-            return LeanRoundDirective(assessments, (plan,), (repaired,))
-        return LeanRoundDirective(assessments=assessments)
+            return RoundDirective(assessments, (plan,), (repaired,))
+        return RoundDirective(assessments=assessments)
 
 
-class FailingLeanLLM:
-    def optimize_round(self, candidates, context: LeanLLMContext, *, invalid=()):
+class FailingLLM:
+    def optimize_round(self, candidates, context: LLMContext, *, invalid=()):
         raise RuntimeError("temporary endpoint failure")
 
 
-class SelectiveLeanLLM(FakeLeanLLM):
-    def optimize_round(self, candidates, context: LeanLLMContext, *, invalid=()):
+class SelectiveLLM(FakeLLM):
+    def optimize_round(self, candidates, context: LLMContext, *, invalid=()):
         assessments = tuple(
-            LeanCandidateAssessment(
+            CandidateAssessment(
                 conjecture_id=candidate.identifier,
                 interestingness_score=0.9 if index == 0 else 0.2,
                 selected=index == 0,
@@ -857,7 +834,7 @@ class SelectiveLeanLLM(FakeLeanLLM):
                 simplicity_score=0.9 if index == 0 else 0.2,
                 value_score=0.9 if index == 0 else 0.2,
                 correlations=(
-                    LeanCorrelation(
+                    Correlation(
                         related_id=candidates[1 - index].identifier,
                         relationship="Alternative candidate in the same generation.",
                     ),
@@ -867,24 +844,24 @@ class SelectiveLeanLLM(FakeLeanLLM):
             )
             for index, candidate in enumerate(candidates)
         )
-        return LeanRoundDirective(assessments=assessments)
+        return RoundDirective(assessments=assessments)
 
 
-class PlanningLeanLLM(FakeLeanLLM):
+class PlanningLLM(FakeLLM):
     def optimize_round(self, candidates, context, *, invalid=()):
         base = super().optimize_round(candidates, context, invalid=invalid)
         if context.generation > 0:
             return base
         conjecture = candidates[0]
-        plan = LeanTransformationPlan(
+        plan = TransformationPlan(
             conjecture.identifier,
             "parameterize",
             0.9,
             "Introduce a structural parameter.",
             "Test the first ten parameter values.",
         )
-        candidate = LeanConjecture(
-                LeanProposition("planned", "1 + 1 = 2"),
+        candidate = Conjecture(
+                Proposition("planned", "1 + 1 == 2"),
                 generation=context.generation + 1,
                 parent_ids=(conjecture.identifier,),
                 transformation="llm-generalization-parameterize",
@@ -892,21 +869,14 @@ class PlanningLeanLLM(FakeLeanLLM):
                 evolution_operation="parameterize",
                 source_kind="llm",
             )
-        return LeanRoundDirective(
+        return RoundDirective(
             assessments=base.assessments,
             plans=(plan,),
             next_candidates=(candidate,),
         )
 
 
-class FakeMathlibDatabase:
-    def lookup(self, name: str):
-        if name == "Nat.add_comm":
-            return MathlibDeclaration(name, "Nat.add_comm : ∀ n m, n + m = m + n")
-        return None
-
-
-class LeanLLMDiscoveryIntegrationTests(unittest.TestCase):
+class LLMDiscoveryIntegrationTests(unittest.TestCase):
     def test_round_optimizer_makes_exactly_one_model_call_per_generation(self) -> None:
         transport = RoundRecordingTransport()
         client = OpenAICompatibleClient(
@@ -918,13 +888,12 @@ class LeanLLMDiscoveryIntegrationTests(unittest.TestCase):
             transport=transport,
         )
         with tempfile.TemporaryDirectory() as directory:
-            report = LeanDiscoveryEngine(
-                Path(directory) / "lean.json",
-                verifier=FakeVerifier(),  # type: ignore[arg-type]
-                llm=OpenAICompatibleLeanLLM(client),
+            report = DiscoveryEngine(
+                Path(directory) / "sympy.json",
+                llm=OpenAICompatibleLLM(client),
                 numerical_evaluators=(AlwaysTestedEvaluator(),),
             ).discover(
-                (LeanConjecture(LeanProposition("seed", "True")),),
+                (Conjecture(Proposition("seed", "True")),),
                 generations=2,
             )
 
@@ -938,35 +907,33 @@ class LeanLLMDiscoveryIntegrationTests(unittest.TestCase):
         )
         self.assertIn(
             "llm-generalization-structural_lift",
-            {item.transformation for item in report.elaborated},
+            {item.transformation for item in report.validated},
         )
 
     def test_engine_records_and_executes_transformation_plans(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            engine = LeanDiscoveryEngine(
-                Path(directory) / "lean.json",
-                verifier=FakeVerifier(),  # type: ignore[arg-type]
-                llm=PlanningLeanLLM(),  # type: ignore[arg-type]
+            engine = DiscoveryEngine(
+                Path(directory) / "sympy.json",
+                llm=PlanningLLM(),  # type: ignore[arg-type]
                 llm_selection=False,
             )
             report = engine.discover(
-                (LeanConjecture(LeanProposition("seed", "True")),), generations=2
+                (Conjecture(Proposition("seed", "True")),), generations=2
             )
 
         self.assertEqual(len(report.transformation_plans), 1)
         self.assertEqual(report.transformation_plans[0].operation, "parameterize")
         self.assertIn(
             "llm-generalization-parameterize",
-            {item.transformation for item in report.elaborated},
+            {item.transformation for item in report.validated},
         )
 
     def test_experimental_gate_blocks_untested_conjecture_from_reproduction(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            seed = LeanConjecture(LeanProposition("untested", "True"))
-            engine = LeanDiscoveryEngine(
-                Path(directory) / "lean.json",
-                verifier=FakeVerifier(),  # type: ignore[arg-type]
-                llm=FakeLeanLLM(),  # type: ignore[arg-type]
+            seed = Conjecture(Proposition("untested", "True"))
+            engine = DiscoveryEngine(
+                Path(directory) / "sympy.json",
+                llm=FakeLLM(),  # type: ignore[arg-type]
                 numerical_evaluators=(UnsupportedNumericalEvaluator(),),
             )
 
@@ -982,102 +949,82 @@ class LeanLLMDiscoveryIntegrationTests(unittest.TestCase):
 
     def test_notebook_is_not_read_into_a_running_population(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            notebook = Path(directory) / "lean.json"
-            stored = LeanNotebook(notebook)
-            historical = LeanConjecture(LeanProposition("historical", "True"))
+            notebook = Path(directory) / "sympy.json"
+            stored = Notebook(notebook)
+            historical = Conjecture(Proposition("historical", "True"))
             stored.add(historical)
             stored.save()
-            seed = LeanConjecture(LeanProposition("current_seed", "1 + 1 = 2"))
-            engine = LeanDiscoveryEngine(
+            seed = Conjecture(Proposition("current_seed", "1 + 1 == 2"))
+            engine = DiscoveryEngine(
                 notebook,
-                verifier=FakeVerifier(),  # type: ignore[arg-type]
-                llm=FakeLeanLLM(),  # type: ignore[arg-type]
+                llm=FakeLLM(),  # type: ignore[arg-type]
                 llm_selection=False,
             )
 
             report = engine.discover((seed,))
 
-        self.assertEqual({item.identifier for item in report.elaborated}, {seed.identifier})
-        self.assertNotIn(historical.identifier, {item.identifier for item in report.elaborated})
+        self.assertEqual({item.identifier for item in report.validated}, {seed.identifier})
+        self.assertNotIn(historical.identifier, {item.identifier for item in report.validated})
 
     def test_rechecks_llm_repair_in_the_next_generation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            engine = LeanDiscoveryEngine(
-                Path(directory) / "lean.json",
-                verifier=FakeVerifier(),  # type: ignore[arg-type]
-                llm=FakeLeanLLM(),  # type: ignore[arg-type]
+            engine = DiscoveryEngine(
+                Path(directory) / "sympy.json",
+                llm=FakeLLM(),  # type: ignore[arg-type]
             )
 
             report = engine.discover(
-                (LeanConjecture(LeanProposition("broken", "badSymbol")),),
+                (Conjecture(Proposition("broken", "badSymbol")),),
                 generations=2,
             )
 
         self.assertEqual(len(report.invalid), 1)
-        self.assertEqual(len(report.elaborated), 1)
+        self.assertEqual(len(report.validated), 1)
         self.assertEqual(
-            report.elaborated[0].transformation,
-            "llm-transformation-repair_formalization",
+            report.validated[0].transformation,
+            "llm-transformation-repair_expression",
         )
         self.assertEqual(report.llm_errors, ())
 
     def test_endpoint_failure_is_reported_without_losing_verified_results(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            engine = LeanDiscoveryEngine(
-                Path(directory) / "lean.json",
-                verifier=FakeVerifier(),  # type: ignore[arg-type]
-                llm=FailingLeanLLM(),  # type: ignore[arg-type]
+            engine = DiscoveryEngine(
+                Path(directory) / "sympy.json",
+                llm=FailingLLM(),  # type: ignore[arg-type]
             )
 
             report = engine.discover(
-                (LeanConjecture(LeanProposition("valid", "True")),),
+                (Conjecture(Proposition("valid", "True")),),
                 generations=2,
             )
 
-        self.assertEqual(len(report.elaborated), 2)
+        self.assertEqual(len(report.validated), 2)
         self.assertEqual(len(report.llm_errors), 2)
         self.assertIn("temporary endpoint failure", report.llm_errors[0])
 
-    def test_lean_timeout_is_unverified_not_mathematically_invalid(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            engine = LeanDiscoveryEngine(
-                Path(directory) / "lean.json",
-                verifier=TimeoutVerifier(),  # type: ignore[arg-type]
-            )
-
-            report = engine.discover(
-                (LeanConjecture(LeanProposition("candidate", "True")),)
-            )
-
-        self.assertEqual(report.invalid, ())
-        self.assertEqual(len(report.unverified), 1)
-        self.assertEqual(report.unverified[0].status, "unverified")
-        self.assertIn("120-second", report.unverified[0].diagnostic)
-
     def test_llm_selection_controls_next_generation_and_is_persisted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            notebook = Path(directory) / "lean.json"
-            first = LeanConjecture(
-                LeanEquation("first", "a + b", "b + a", (
-                    LeanBinder("a", "ℤ"), LeanBinder("b", "ℤ")
+            notebook = Path(directory) / "sympy.json"
+            first = Conjecture(
+                Equation("first", "a + b", "b + a", (
+                    Binder("a", "integer"), Binder("b", "integer")
                 ))
             )
-            second = LeanConjecture(
-                LeanEquation("second", "a * b", "b * a", (
-                    LeanBinder("a", "ℤ"), LeanBinder("b", "ℤ")
+            second = Conjecture(
+                Equation("second", "a * b", "b * a", (
+                    Binder("a", "integer"), Binder("b", "integer")
                 ))
             )
-            engine = LeanDiscoveryEngine(
+            engine = DiscoveryEngine(
                 notebook,
-                verifier=FakeVerifier(),  # type: ignore[arg-type]
                 transformations=(SymmetryTransformation(),),
-                llm=SelectiveLeanLLM(),  # type: ignore[arg-type]
+                llm=SelectiveLLM(),  # type: ignore[arg-type]
             )
 
             report = engine.discover((first, second), generations=1)
             document = json.loads(notebook.read_text(encoding="utf-8"))
 
-        self.assertEqual(len(report.elaborated), 4)
+        self.assertEqual(len(report.validated), 4)
         self.assertEqual(len(report.assessments), 2)
         self.assertEqual(report.selected[0].identifier, first.identifier)
         self.assertNotIn(second.identifier, {item.identifier for item in report.selected})

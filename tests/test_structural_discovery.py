@@ -6,15 +6,14 @@ import unittest
 from fractions import Fraction
 from pathlib import Path
 
-from llamanujan.formal import LeanResult
-from llamanujan.lean_discovery import (
-    LeanCandidateAssessment,
-    LeanConjecture,
-    LeanDiscoveryEngine,
-    LeanProposition,
-    LeanTransformationPlan,
+from llamanujan.discovery import (
+    CandidateAssessment,
+    Conjecture,
+    DiscoveryEngine,
+    Proposition,
+    TransformationPlan,
 )
-from llamanujan.lean_llm import LeanRoundDirective
+from llamanujan.director import RoundDirective
 from llamanujan.structural_discovery import (
     ExactTermEvaluator,
     ExactSeriesEvaluator,
@@ -81,7 +80,7 @@ class StructuralDiscoveryTests(unittest.TestCase):
             coefficients[:5],
             (Fraction(1), Fraction(2), Fraction(5, 2), Fraction(8, 3), Fraction(65, 24)),
         )
-        plan = LeanTransformationPlan(
+        plan = TransformationPlan(
             "seed",
             "series-structure",
             0.9,
@@ -120,7 +119,7 @@ class StructuralDiscoveryTests(unittest.TestCase):
         )
 
     def test_plan_driven_operator_returns_structured_local_evidence(self) -> None:
-        plan = LeanTransformationPlan(
+        plan = TransformationPlan(
             conjecture_id="seed",
             operation="sequence-structure",
             priority=0.9,
@@ -141,12 +140,11 @@ class StructuralDiscoveryTests(unittest.TestCase):
         self.assertIn("held-out", evidence.summary)
 
     def test_engine_executes_structural_plan_before_next_llm_decision(self) -> None:
-        seed = LeanConjecture(LeanProposition("seed", "True"))
+        seed = Conjecture(Proposition("seed", "True"))
         provider = _PlanningProvider(seed)
         with tempfile.TemporaryDirectory() as directory:
-            report = LeanDiscoveryEngine(
-                Path(directory) / "lean.json",
-                verifier=_Verifier(),
+            report = DiscoveryEngine(
+                Path(directory) / "sympy.json",
                 llm=provider,
                 research_operators=(SequenceStructureOperator(),),
                 require_numerical_support=False,
@@ -224,7 +222,7 @@ class StructuralDiscoveryTests(unittest.TestCase):
         )
 
     def test_template_operator_batches_expressions_and_derived_observables(self) -> None:
-        plan = LeanTransformationPlan(
+        plan = TransformationPlan(
             "seed",
             "template-search",
             0.9,
@@ -247,7 +245,7 @@ class StructuralDiscoveryTests(unittest.TestCase):
         self.assertTrue(evidence.payload["candidates"])
 
     def test_template_operator_runs_pslq_with_explicit_precision(self) -> None:
-        plan = LeanTransformationPlan(
+        plan = TransformationPlan(
             "seed",
             "template-search",
             0.9,
@@ -277,7 +275,7 @@ class StructuralDiscoveryTests(unittest.TestCase):
         self.assertEqual(relations[0]["coefficients"], [2, -1, 0])
 
     def test_rich_observable_transform_library_runs_locally(self) -> None:
-        plan = LeanTransformationPlan(
+        plan = TransformationPlan(
             "seed",
             "template-search",
             0.9,
@@ -347,14 +345,8 @@ class StructuralDiscoveryTests(unittest.TestCase):
         )
 
 
-class _Verifier:
-    def verify(self, declaration, *, imports):
-        del declaration, imports
-        return LeanResult(("fake",), 0, "", "")
-
-
 class _PlanningProvider:
-    def __init__(self, seed: LeanConjecture) -> None:
+    def __init__(self, seed: Conjecture) -> None:
         self.seed = seed
         self.calls = 0
         self.second_round_evidence = ()
@@ -363,7 +355,7 @@ class _PlanningProvider:
         del invalid
         self.calls += 1
         assessments = tuple(
-            LeanCandidateAssessment(
+            CandidateAssessment(
                 item.identifier,
                 0.8,
                 True,
@@ -376,7 +368,7 @@ class _PlanningProvider:
             for item in candidates
         )
         if self.calls == 1:
-            plan = LeanTransformationPlan(
+            plan = TransformationPlan(
                 self.seed.identifier,
                 "sequence-structure",
                 0.9,
@@ -389,8 +381,8 @@ class _PlanningProvider:
                     ("verification_terms", "8"),
                 ),
             )
-            successor = LeanConjecture(
-                LeanProposition("structural_search_pending", "True ∧ True"),
+            successor = Conjecture(
+                Proposition("structural_search_pending", "True and True"),
                 generation=1,
                 parent_ids=(self.seed.identifier,),
                 transformation="llm-structural-plan",
@@ -398,9 +390,9 @@ class _PlanningProvider:
                 evolution_operation="sequence-structure",
                 source_kind="llm",
             )
-            return LeanRoundDirective(assessments, (plan,), (successor,))
+            return RoundDirective(assessments, (plan,), (successor,))
         self.second_round_evidence = context.research_evidence
-        return LeanRoundDirective(assessments=assessments)
+        return RoundDirective(assessments=assessments)
 
 
 if __name__ == "__main__":

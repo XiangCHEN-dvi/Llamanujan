@@ -4,10 +4,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
-from .lean_discovery import LeanConjecture
+from .discovery import Conjecture
 
 if TYPE_CHECKING:
-    from .lean_discovery import LeanTransformationPlan
+    from .discovery import TransformationPlan
 
 
 @dataclass(frozen=True)
@@ -48,7 +48,7 @@ class ResearchExplorer(Protocol):
     def explore(
         self,
         generation: int,
-        candidates: Sequence[LeanConjecture],
+        candidates: Sequence[Conjecture],
     ) -> Sequence[ResearchEvidence]:
         ...
 
@@ -59,10 +59,10 @@ class ResearchOperator(Protocol):
     name: str
     capability: str
 
-    def supports(self, plan: LeanTransformationPlan) -> bool:
+    def supports(self, plan: TransformationPlan) -> bool:
         ...
 
     def execute(
-        self, plan: LeanTransformationPlan, generation: int
+        self, plan: TransformationPlan, generation: int
     ) -> Sequence[ResearchEvidence]:
         ...

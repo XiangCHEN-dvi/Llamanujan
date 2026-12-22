@@ -8,7 +8,7 @@ from pathlib import Path
 
 from llamanujan import (
     ExperimentRecorder,
-    OpenAICompatibleLeanLLM,
+    OpenAICompatibleLLM,
     OpenAICompatibleClient,
     OpenAICompatibleConfig,
     build_ramanujan_constant_engine,
@@ -75,11 +75,10 @@ def main() -> None:
 
     try:
         candidates = (ramanujan_constant_seed(precision=args.precision),)
-        provider = OpenAICompatibleLeanLLM(
+        provider = OpenAICompatibleLLM(
             OpenAICompatibleClient(
                 OpenAICompatibleConfig.from_env(profile=args.llm_profile)
             ),
-            imports=("Mathlib", "LlamanujanFormal")
         )
         engine = build_ramanujan_constant_engine(
             notebook_path,
@@ -104,9 +103,8 @@ def main() -> None:
         "initial_seed": summarize(candidates[0]),
         "generation_zero_candidates": [summarize(item) for item in candidates],
         "completed_generations": report.generations,
-        "elaborated": [summarize(item) for item in report.elaborated],
+        "validated": [summarize(item) for item in report.validated],
         "invalid": [summarize(item) for item in report.invalid],
-        "unverified": [summarize(item) for item in report.unverified],
         "numerical_evidence": [
             item.to_dict() for item in report.numerical_evidence
         ],
@@ -120,8 +118,6 @@ def main() -> None:
         "research_evidence": [
             item.to_dict() for item in report.research_evidence
         ],
-        "database_queries": list(report.database_queries),
-        "database_hits": list(report.database_hits),
         "selected": [summarize(item) for item in report.selected],
         "experiment_pending": [
             summarize(item) for item in report.experiment_pending

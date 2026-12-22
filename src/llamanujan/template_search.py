@@ -11,7 +11,7 @@ from typing import Iterable, Mapping, Sequence
 
 from mpmath import mp
 
-from .lean_discovery import LeanTransformationPlan
+from .discovery import TransformationPlan
 from .pattern_discovery import find_pslq_relation
 from .research_evidence import ResearchEvidence
 from .structural_discovery import (
@@ -641,11 +641,11 @@ class TemplateSearchOperator:
         "and max_relation_coefficient."
     )
 
-    def supports(self, plan: LeanTransformationPlan) -> bool:
+    def supports(self, plan: TransformationPlan) -> bool:
         parameters = dict(plan.parameters)
         return plan.operation == self.name or parameters.get("operator") == self.name
 
-    def execute(self, plan: LeanTransformationPlan, generation: int) -> Sequence[ResearchEvidence]:
+    def execute(self, plan: TransformationPlan, generation: int) -> Sequence[ResearchEvidence]:
         parameters = dict(plan.parameters)
         try:
             payload = self._search(parameters)

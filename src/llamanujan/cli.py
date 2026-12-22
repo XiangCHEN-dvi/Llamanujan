@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .experiment_recording import ExperimentRecorder
-from .lean_llm import OpenAICompatibleLeanLLM
+from .director import OpenAICompatibleLLM
 from .llm import OpenAICompatibleClient, OpenAICompatibleConfig
 from .ramanujan_architecture import (
     build_ramanujan_constant_engine,
@@ -62,11 +62,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         engine = build_ramanujan_constant_engine(
             notebook,
-            llm=OpenAICompatibleLeanLLM(
+            llm=OpenAICompatibleLLM(
                 OpenAICompatibleClient(
                     OpenAICompatibleConfig.from_env(profile=args.llm_profile)
                 ),
-                imports=("Mathlib", "LlamanujanFormal"),
             ),
             experiment_recorder=recorder,
         )
@@ -85,9 +84,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         {
             "initial_seed": seed.to_dict(),
             "completed_generations": report.generations,
-            "elaborated": [item.to_dict() for item in report.elaborated],
+            "validated": [item.to_dict() for item in report.validated],
             "invalid": [item.to_dict() for item in report.invalid],
-            "unverified": [item.to_dict() for item in report.unverified],
             "numerical_evidence": [
                 item.to_dict() for item in report.numerical_evidence
             ],
@@ -120,7 +118,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         },
     )
     print(
-        f"Completed {report.generations} rounds; elaborated {len(report.elaborated)}, "
+        f"Completed {report.generations} rounds; validated {len(report.validated)}, "
         f"selected {len(report.selected)}, archived {len(report.notebook_written)}."
     )
     print(f"Experiment results saved to {result_dir.resolve()}.")

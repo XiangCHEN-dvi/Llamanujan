@@ -5,16 +5,15 @@ import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from llamanujan.lean_discovery import (
-    LeanConjecture,
-    LeanCandidateAssessment,
-    LeanDiscoveryEngine,
-    LeanProposition,
-    LeanTransformationPlan,
+from llamanujan.discovery import (
+    Conjecture,
+    CandidateAssessment,
+    DiscoveryEngine,
+    Proposition,
+    TransformationPlan,
 )
-from llamanujan.lean_experiments import NumericalEvidence
-from llamanujan.lean_llm import LeanRoundDirective
-from llamanujan.formal import LeanResult
+from llamanujan.experiments import NumericalEvidence
+from llamanujan.director import RoundDirective
 from llamanujan.local_search import (
     LocalSearchBudget,
     LocalSearchCampaign,
@@ -26,22 +25,22 @@ from llamanujan.research_evidence import ResearchEvidence
 @dataclass(frozen=True)
 class _AppendTransformation:
     name: str = "append-step"
-    formal_rule: str = "Llamanujan.Equation.symm_holds_iff"
+    symbolic_rule: str = "append-true"
 
     def apply(self, conjecture):
         statement = conjecture.statement
-        assert isinstance(statement, LeanProposition)
+        assert isinstance(statement, Proposition)
         return (
-            LeanConjecture(
+            Conjecture(
                 replace(
                     statement,
                     name=f"step_{conjecture.generation + 1}",
-                    proposition=f"({statement.proposition}) ∧ True",
+                    proposition=f"({statement.proposition}) and True",
                 ),
                 generation=conjecture.generation + 1,
                 parent_ids=(conjecture.identifier,),
                 transformation=self.name,
-                formal_rule=self.formal_rule,
+                symbolic_rule=self.symbolic_rule,
                 source_kind="local-manipulation",
             ),
         )
@@ -70,12 +69,6 @@ class _SupportsEverything:
             10,
             evaluator=self.name,
         )
-
-
-class _Verifier:
-    def verify(self, declaration, *, imports):
-        del declaration, imports
-        return LeanResult(("fake",), 0, "", "")
 
 
 class _SweepOperator:
@@ -113,7 +106,7 @@ class _PlanningDummy:
         del invalid
         self.calls += 1
         assessments = tuple(
-            LeanCandidateAssessment(
+            CandidateAssessment(
                 item.identifier,
                 0.9,
                 True,
@@ -122,8 +115,8 @@ class _PlanningDummy:
             for item in candidates
         )
         if self.calls > 1:
-            return LeanRoundDirective(assessments=assessments)
-        plan = LeanTransformationPlan(
+            return RoundDirective(assessments=assessments)
+        plan = TransformationPlan(
             self.seed.identifier,
             "sweep-operator",
             0.9,
@@ -134,8 +127,8 @@ class _PlanningDummy:
                 ("sweep.value", '["a", "b", "c"]'),
             ),
         )
-        successor = LeanConjecture(
-            LeanProposition("successor", "True ∧ True"),
+        successor = Conjecture(
+            Proposition("successor", "True and True"),
             generation=1,
             parent_ids=(self.seed.identifier,),
             transformation="llm-generalization-sweep-operator",
@@ -143,13 +136,13 @@ class _PlanningDummy:
             evolution_operation="sweep-operator",
             source_kind="dummy-llm",
         )
-        return LeanRoundDirective(assessments, (plan,), (successor,))
+        return RoundDirective(assessments, (plan,), (successor,))
 
 
 class LocalSearchCampaignTests(unittest.TestCase):
     def test_explicit_empty_symbolic_operator_set_runs_no_transformations(self) -> None:
-        seed = LeanConjecture(LeanProposition("seed", "True"))
-        plan = LeanTransformationPlan(
+        seed = Conjecture(Proposition("seed", "True"))
+        plan = TransformationPlan(
             seed.identifier,
             "numerical-test-only",
             0.8,
@@ -170,7 +163,7 @@ class LocalSearchCampaignTests(unittest.TestCase):
         self.assertEqual(result.programs[0].symbolic_operators, ())
 
     def test_counterexample_stops_symbolic_branch_before_next_layer(self) -> None:
-        seed = LeanConjecture(LeanProposition("seed", "True"))
+        seed = Conjecture(Proposition("seed", "True"))
         result = LocalSearchCampaign(
             (_AppendTransformation(),),
             (_FalsifiesEverything(),),
@@ -179,7 +172,7 @@ class LocalSearchCampaignTests(unittest.TestCase):
                 symbolic_candidates=100,
                 numerical_evaluations=100,
                 frontier_size=10,
-                lean_validations=10,
+                symbolic_validations=10,
                 operator_variants=10,
             ),
         ).run((seed,), (), generation=0, excluded_ids=set())
@@ -190,7 +183,7 @@ class LocalSearchCampaignTests(unittest.TestCase):
         self.assertEqual(result.numerical_evidence[0].status, "falsified")
 
     def test_supported_branch_expands_repeatedly_within_budget(self) -> None:
-        seed = LeanConjecture(LeanProposition("seed", "True"))
+        seed = Conjecture(Proposition("seed", "True"))
         result = LocalSearchCampaign(
             (_AppendTransformation(),),
             (_SupportsEverything(),),
@@ -199,7 +192,7 @@ class LocalSearchCampaignTests(unittest.TestCase):
                 symbolic_candidates=10,
                 numerical_evaluations=10,
                 frontier_size=4,
-                lean_validations=2,
+                symbolic_validations=2,
                 operator_variants=10,
             ),
         ).run((seed,), (), generation=0, excluded_ids=set())
@@ -210,7 +203,7 @@ class LocalSearchCampaignTests(unittest.TestCase):
         self.assertEqual(len(result.frontier), 2)
 
     def test_parameter_sweep_is_cartesian_and_budgeted(self) -> None:
-        plan = LeanTransformationPlan(
+        plan = TransformationPlan(
             "source",
             "template-search",
             0.8,
@@ -239,13 +232,12 @@ class LocalSearchCampaignTests(unittest.TestCase):
         self.assertEqual(len(combinations), 4)
 
     def test_engine_executes_whole_sweep_before_one_next_round_call(self) -> None:
-        seed = LeanConjecture(LeanProposition("seed", "True"))
+        seed = Conjecture(Proposition("seed", "True"))
         provider = _PlanningDummy(seed)
         operator = _SweepOperator()
         with tempfile.TemporaryDirectory() as directory:
-            report = LeanDiscoveryEngine(
+            report = DiscoveryEngine(
                 Path(directory) / "notebook.json",
-                verifier=_Verifier(),  # type: ignore[arg-type]
                 llm=provider,  # type: ignore[arg-type]
                 numerical_evaluators=(_SupportsEverything(),),
                 research_operators=(operator,),

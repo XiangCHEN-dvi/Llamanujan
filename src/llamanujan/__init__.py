@@ -1,4 +1,4 @@
-"""Llamanujan: a general formal--informal--numerical discovery workflow."""
+"""Llamanujan: a general symbolic--neural--numerical discovery workflow."""
 
 from .conjecture_patterns import (
     ConjecturePattern,
@@ -7,28 +7,30 @@ from .conjecture_patterns import (
     conjecture_pattern_names,
 )
 from .experiment_recording import ExperimentRecorder
-from .formal import LeanProject, LeanResult, LeanVerifier, MathlibDatabase
-from .lean_discovery import (
+from .discovery import (
+    AlgebraicTransformation,
+    SymmetryTransformation,
+    ToleranceStrengtheningTransformation,
     ApproximationResidualTransformation,
     ExperimentRequest,
-    LeanApproximation,
-    LeanBinder,
-    LeanCandidateAssessment,
-    LeanConjecture,
-    LeanCorrelation,
-    LeanDiscoveryEngine,
-    LeanEquation,
-    LeanProposition,
-    LeanTransformationPlan,
+    Approximation,
+    Binder,
+    CandidateAssessment,
+    Conjecture,
+    Correlation,
+    DiscoveryEngine,
+    Equation,
+    Proposition,
+    TransformationPlan,
     ReciprocalApproximationTransformation,
     RelativeErrorTransformation,
 )
-from .lean_experiments import LeanNumericalEvaluator, NumericalEvidence
-from .lean_llm import (
-    LeanLLMContext,
-    LeanLLMProvider,
-    LeanRoundDirective,
-    OpenAICompatibleLeanLLM,
+from .experiments import SympyEvaluator, NumericalEvidence
+from .director import (
+    LLMContext,
+    LLMProvider,
+    RoundDirective,
+    OpenAICompatibleLLM,
 )
 from .llm import (
     LLMCompletion,
@@ -50,7 +52,6 @@ from .ramanujan_architecture import (
 )
 from .research_evidence import ResearchEvidence, ResearchExplorer, ResearchOperator
 from .structured_experiments import (
-    GenericRealApproximationHandler,
     StructuredExperimentEvaluator,
     StructuredExperimentHandler,
 )
@@ -58,6 +59,7 @@ from .structural_discovery import (
     SequenceStructureOperator,
     SeriesStructureOperator,
 )
+from .symbolic import compile_statement
 from .template_search import TemplateSearchOperator
 from .tool_plugins import (
     MathematicalToolLibrary,

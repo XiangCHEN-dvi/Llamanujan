@@ -7,12 +7,12 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from .lean_discovery import (
-    LeanConjecture,
-    LeanTransformation,
-    LeanTransformationPlan,
+from .discovery import (
+    Conjecture,
+    Transformation,
+    TransformationPlan,
 )
-from .lean_experiments import NumericalEvaluator, NumericalEvidence
+from .experiments import NumericalEvaluator, NumericalEvidence
 from .research_evidence import ResearchEvidence
 
 
@@ -24,7 +24,7 @@ class LocalSearchBudget:
     symbolic_candidates: int = 128
     numerical_evaluations: int = 512
     frontier_size: int = 32
-    lean_validations: int = 16
+    symbolic_validations: int = 16
     operator_variants: int = 32
 
     def __post_init__(self) -> None:
@@ -38,7 +38,7 @@ class LocalSearchBudget:
             "symbolic_candidates": self.symbolic_candidates,
             "numerical_evaluations": self.numerical_evaluations,
             "frontier_size": self.frontier_size,
-            "lean_validations": self.lean_validations,
+            "symbolic_validations": self.symbolic_validations,
             "operator_variants": self.operator_variants,
         }
 
@@ -71,8 +71,8 @@ class LocalResearchProgram:
 @dataclass(frozen=True)
 class LocalSearchResult:
     programs: tuple[LocalResearchProgram, ...]
-    generated: tuple[LeanConjecture, ...]
-    frontier: tuple[LeanConjecture, ...]
+    generated: tuple[Conjecture, ...]
+    frontier: tuple[Conjecture, ...]
     numerical_evidence: tuple[NumericalEvidence, ...]
     layer_sizes: tuple[int, ...]
     budget: LocalSearchBudget
@@ -81,15 +81,14 @@ class LocalSearchResult:
 class LocalSearchCampaign:
     """Run a bounded symbolic--numerical inner loop without model calls.
 
-    Every symbolic layer is tested before it is allowed to reproduce. Numerical
-    counterexamples stop a branch immediately; supported and proof-carrying views
-    compete for a transformation-diverse frontier. Lean is deliberately left to
-    the caller and receives only ``result.frontier``.
+    Each layer uses the configured evaluators within the numerical budget.
+    Counterexamples stop a branch. The caller records a diverse subset of the
+    surviving variants in the round report.
     """
 
     def __init__(
         self,
-        transformations: Sequence[LeanTransformation],
+        transformations: Sequence[Transformation],
         evaluators: Sequence[NumericalEvaluator],
         *,
         maximum_budget: LocalSearchBudget,
@@ -100,8 +99,8 @@ class LocalSearchCampaign:
 
     def run(
         self,
-        seeds: Sequence[LeanConjecture],
-        plans: Sequence[LeanTransformationPlan],
+        seeds: Sequence[Conjecture],
+        plans: Sequence[TransformationPlan],
         *,
         generation: int,
         excluded_ids: set[str],
@@ -115,7 +114,7 @@ class LocalSearchCampaign:
         transformations_by_name = {item.name: item for item in self.transformations}
         seen = set(excluded_ids)
         seen.update(item.identifier for item in seeds)
-        layer_frontier: list[tuple[LeanConjecture, LocalResearchProgram]] = []
+        layer_frontier: list[tuple[Conjecture, LocalResearchProgram]] = []
         for program in programs:
             matching_seeds = [
                 item for item in seeds if item.identifier == program.source_id
@@ -125,14 +124,14 @@ class LocalSearchCampaign:
                 # candidate, so they explore every currently surviving seed.
                 matching_seeds = list(seeds)
             layer_frontier.extend((item, program) for item in matching_seeds)
-        generated: list[LeanConjecture] = []
-        surviving: list[LeanConjecture] = []
+        generated: list[Conjecture] = []
+        surviving: list[Conjecture] = []
         evidence: list[NumericalEvidence] = []
         evidence_calls = 0
         layer_sizes: list[int] = []
 
         for _ in range(budget.symbolic_depth):
-            layer: list[LeanConjecture] = []
+            layer: list[Conjecture] = []
             program_by_candidate: dict[str, LocalResearchProgram] = {}
             for conjecture, program in layer_frontier:
                 names = (
@@ -146,7 +145,11 @@ class LocalSearchCampaign:
                     if name in transformations_by_name
                 )
                 for transformation in transformations:
-                    for variation in transformation.apply(conjecture):
+                    try:
+                        variations = transformation.apply(conjecture)
+                    except (ArithmeticError, ValueError, TypeError, SyntaxError, NotImplementedError):
+                        continue
+                    for variation in variations:
                         adjusted = replace(variation, generation=generation)
                         if adjusted.identifier in seen:
                             continue
@@ -201,15 +204,15 @@ class LocalSearchCampaign:
             if len(generated) >= budget.symbolic_candidates:
                 break
 
-        lean_frontier = _diverse_frontier(
+        symbolic_frontier = _diverse_frontier(
             surviving,
             evidence,
-            limit=budget.lean_validations,
+            limit=budget.symbolic_validations,
         )
         return LocalSearchResult(
             programs=programs,
             generated=tuple(generated),
-            frontier=tuple(lean_frontier),
+            frontier=tuple(symbolic_frontier),
             numerical_evidence=tuple(evidence),
             layer_sizes=tuple(layer_sizes),
             budget=budget,
@@ -217,9 +220,9 @@ class LocalSearchCampaign:
 
 
 def compile_research_programs(
-    plans: Sequence[LeanTransformationPlan],
+    plans: Sequence[TransformationPlan],
     *,
-    transformations: Sequence[LeanTransformation],
+    transformations: Sequence[Transformation],
     maximum_budget: LocalSearchBudget,
 ) -> tuple[LocalResearchProgram, ...]:
     available = {item.name for item in transformations}
@@ -271,11 +274,11 @@ def compile_research_programs(
                         maximum_budget.frontier_size,
                         maximum_budget.frontier_size,
                     ),
-                    lean_validations=_bounded_parameter(
+                    symbolic_validations=_bounded_parameter(
                         parameters,
-                        "campaign_lean_validations",
-                        maximum_budget.lean_validations,
-                        maximum_budget.lean_validations,
+                        "campaign_symbolic_validations",
+                        maximum_budget.symbolic_validations,
+                        maximum_budget.symbolic_validations,
                     ),
                     operator_variants=_bounded_parameter(
                         parameters,
@@ -290,10 +293,10 @@ def compile_research_programs(
 
 
 def expand_plan_sweeps(
-    plan: LeanTransformationPlan,
+    plan: TransformationPlan,
     *,
     limit: int,
-) -> tuple[LeanTransformationPlan, ...]:
+) -> tuple[TransformationPlan, ...]:
     """Expand generic ``sweep.<parameter>`` arrays into concrete local plans."""
 
     parameters = dict(plan.parameters)
@@ -315,7 +318,7 @@ def expand_plan_sweeps(
     if not sweeps:
         return (replace(plan, parameters=tuple(base.items())),)
 
-    variants: list[LeanTransformationPlan] = []
+    variants: list[TransformationPlan] = []
     names = [name for name, _ in sweeps]
     spaces = [values for _, values in sweeps]
     for combination in itertools.product(*spaces):
@@ -331,8 +334,8 @@ def campaign_evidence(
     result: LocalSearchResult,
     *,
     generation: int,
-    elaborated: Sequence[LeanConjecture],
-    invalid: Sequence[LeanConjecture],
+    validated: Sequence[Conjecture],
+    invalid: Sequence[Conjecture],
     operator_evidence: Sequence[ResearchEvidence],
 ) -> ResearchEvidence:
     statuses = Counter(item.status for item in result.numerical_evidence)
@@ -348,8 +351,8 @@ def campaign_evidence(
         "numerical_samples": samples,
         "numerical_statuses": dict(statuses),
         "frontier_size": len(result.frontier),
-        "lean_elaborated": len(elaborated),
-        "lean_invalid": len(invalid),
+        "sympy_validated": len(validated),
+        "sympy_invalid": len(invalid),
         "operator_runs": len(operator_evidence),
         "operator_statuses": dict(Counter(item.status for item in operator_evidence)),
         "operator_results": [
@@ -366,14 +369,14 @@ def campaign_evidence(
                 "id": item.identifier,
                 "transformation": item.transformation,
                 "statement": item.statement.to_dict(),
-                "formal_validation": item.formal_validation,
+                "symbolic_rule": item.symbolic_rule,
                 "numerical_evidence": [
                     evidence.to_dict()
                     for evidence in result.numerical_evidence
                     if evidence.conjecture_id == item.identifier
                 ][:4],
             }
-            for item in elaborated[:10]
+            for item in validated[:10]
         ],
     }
     digest = hashlib.sha256(
@@ -386,12 +389,12 @@ def campaign_evidence(
             f"Local campaign generated {len(result.generated)} symbolic variants, "
             f"ran {len(result.numerical_evidence)} evaluator calls over {samples} "
             f"samples, retained {len(result.frontier)} frontier candidates, and "
-            f"Lean-elaborated {len(elaborated)} ({len(invalid)} invalid)."
+            f"SymPy-validated {len(validated)} ({len(invalid)} invalid)."
         ),
         source="local-search-campaign",
         generation=generation,
         payload=payload,
-        status="supported" if elaborated or any(
+        status="supported" if validated or any(
             item.status == "supported" for item in operator_evidence
         ) else "insufficient-data",
     )
@@ -413,41 +416,37 @@ def _combined_budget(
 
 
 def _diverse_frontier(
-    candidates: Sequence[LeanConjecture],
+    candidates: Sequence[Conjecture],
     evidence: Sequence[NumericalEvidence],
     *,
     limit: int,
-) -> list[LeanConjecture]:
+) -> list[Conjecture]:
     if not candidates:
         return []
     by_id: dict[str, list[NumericalEvidence]] = defaultdict(list)
     for item in evidence:
         by_id[item.conjecture_id].append(item)
 
-    def score(candidate: LeanConjecture) -> tuple[int, int, int, str]:
+    def score(candidate: Conjecture) -> tuple[int, int, int, str]:
         statuses = {item.status for item in by_id.get(candidate.identifier, ())}
         if "falsified" in statuses:
             support = -100
         elif "tested" in statuses:
             support = 100
-        elif candidate.derivation is not None or candidate.formal_rule is not None:
-            support = 30
         elif not statuses:
             support = 10
         else:
-            # Unsupported/error-only variants neither falsify nor support a new
-            # claim, but they should not consume the scarce Lean frontier unless
-            # they carry an independently checkable formal derivation.
+            # A transformation label alone supplies no numerical support.
             support = -100
         complexity = len(json.dumps(candidate.statement.to_dict(), ensure_ascii=False))
-        return (support, int(candidate.derivation is not None), -complexity, candidate.identifier)
+        return (support, int(candidate.symbolic_rule is not None), -complexity, candidate.identifier)
 
     eligible = [item for item in candidates if score(item)[0] > -100]
-    groups: dict[tuple[str, str], deque[LeanConjecture]] = defaultdict(deque)
+    groups: dict[tuple[str, str], deque[Conjecture]] = defaultdict(deque)
     for item in sorted(eligible, key=score, reverse=True):
         groups[(item.transformation, item.mathematical_form)].append(item)
     queues = deque(groups[key] for key in sorted(groups))
-    selected: list[LeanConjecture] = []
+    selected: list[Conjecture] = []
     while queues and len(selected) < limit:
         queue = queues.popleft()
         selected.append(queue.popleft())

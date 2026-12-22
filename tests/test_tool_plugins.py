@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from llamanujan.lean_discovery import LeanTransformationPlan
+from llamanujan.discovery import TransformationPlan
 from llamanujan.tool_plugins import (
     PartitionCongruenceOperator,
     QuadraticSurdContinuedFractionOperator,
@@ -12,8 +12,8 @@ from llamanujan.tool_plugins import (
 )
 
 
-def plan(operator: str, parameters: dict[str, str]) -> LeanTransformationPlan:
-    return LeanTransformationPlan(
+def plan(operator: str, parameters: dict[str, str]) -> TransformationPlan:
+    return TransformationPlan(
         "source",
         operator,
         0.8,

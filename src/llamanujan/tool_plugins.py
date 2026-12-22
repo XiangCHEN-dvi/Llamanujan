@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from math import isqrt
 
 from .conjecture_patterns import ConjecturePattern, STANDARD_CONJECTURE_PATTERNS
-from .lean_discovery import LeanTransformationPlan
+from .discovery import TransformationPlan
 from .research_evidence import ResearchEvidence, ResearchOperator
 from .structural_discovery import SequenceStructureOperator, SeriesStructureOperator
 from .template_search import TemplateSearchOperator
@@ -115,12 +115,12 @@ class PartitionCongruenceOperator:
         "optional discovery_limit, verification_limit, minimum_samples, and result_limit."
     )
 
-    def supports(self, plan: LeanTransformationPlan) -> bool:
+    def supports(self, plan: TransformationPlan) -> bool:
         parameters = dict(plan.parameters)
         return plan.operation == self.name or parameters.get("operator") == self.name
 
     def execute(
-        self, plan: LeanTransformationPlan, generation: int
+        self, plan: TransformationPlan, generation: int
     ) -> Sequence[ResearchEvidence]:
         parameters = dict(plan.parameters)
         try:
@@ -200,12 +200,12 @@ class QuadraticSurdContinuedFractionOperator:
         "minimum_samples, maximum_period, and result_limit."
     )
 
-    def supports(self, plan: LeanTransformationPlan) -> bool:
+    def supports(self, plan: TransformationPlan) -> bool:
         parameters = dict(plan.parameters)
         return plan.operation == self.name or parameters.get("operator") == self.name
 
     def execute(
-        self, plan: LeanTransformationPlan, generation: int
+        self, plan: TransformationPlan, generation: int
     ) -> Sequence[ResearchEvidence]:
         parameters = dict(plan.parameters)
         try:
@@ -427,7 +427,7 @@ def _bounded_int(
 
 def _evidence(
     source: str,
-    plan: LeanTransformationPlan,
+    plan: TransformationPlan,
     generation: int,
     payload: Mapping[str, object],
     supported: int,
@@ -447,7 +447,7 @@ def _evidence(
 
 
 def _operator_error(
-    source: str, plan: LeanTransformationPlan, generation: int, message: str
+    source: str, plan: TransformationPlan, generation: int, message: str
 ) -> ResearchEvidence:
     return ResearchEvidence(
         f"{source}-error-{hashlib.sha256(message.encode()).hexdigest()[:12]}",

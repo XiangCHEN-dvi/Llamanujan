@@ -9,7 +9,7 @@ from fractions import Fraction
 from math import gcd, lcm
 from typing import Mapping, Sequence
 
-from .lean_discovery import LeanTransformationPlan
+from .discovery import TransformationPlan
 from .research_evidence import ResearchEvidence
 
 
@@ -144,12 +144,12 @@ class SequenceStructureOperator:
         "+ - * / **, factorial(x), and binomial(x,y)."
     )
 
-    def supports(self, plan: LeanTransformationPlan) -> bool:
+    def supports(self, plan: TransformationPlan) -> bool:
         parameters = dict(plan.parameters)
         return parameters.get("operator") == self.name or plan.operation == self.name
 
     def execute(
-        self, plan: LeanTransformationPlan, generation: int
+        self, plan: TransformationPlan, generation: int
     ) -> Sequence[ResearchEvidence]:
         parameters = dict(plan.parameters)
         expression = parameters.get("term_expression", "").strip()
@@ -261,12 +261,12 @@ class SeriesStructureOperator:
         "constants, + - * / ** with integer powers, exp(f) when f(0)=0, and log(f) when f(0)=1."
     )
 
-    def supports(self, plan: LeanTransformationPlan) -> bool:
+    def supports(self, plan: TransformationPlan) -> bool:
         parameters = dict(plan.parameters)
         return parameters.get("operator") == self.name or plan.operation == self.name
 
     def execute(
-        self, plan: LeanTransformationPlan, generation: int
+        self, plan: TransformationPlan, generation: int
     ) -> Sequence[ResearchEvidence]:
         parameters = dict(plan.parameters)
         expression = parameters.get("series_expression", "").strip()
@@ -746,7 +746,7 @@ def _bounded_int(
 
 
 def _operator_error(
-    plan: LeanTransformationPlan,
+    plan: TransformationPlan,
     generation: int,
     diagnostic: str,
     *,

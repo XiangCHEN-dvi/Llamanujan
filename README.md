@@ -1,7 +1,7 @@
 # Llamanujan
 
 Llamanujan is a general mathematical-conjecture discovery workflow that combines
-formal representation and validation in Lean, one round-level LLM research decision,
+symbolic manipulation in SymPy, one round-level LLM research decision,
 and high-volume local symbolic and numerical experiments.
 
 The current experiment starts from
@@ -18,7 +18,7 @@ only by the experiment profile.
 
 Each round performs the following sequence:
 
-1. elaborate the current Lean conjecture population;
+1. parse the current population into SymPy expressions and check variable declarations;
 2. execute applicable numerical experiments;
 3. run the previous round's local symbolic and structural-search plans;
 4. send the accumulated evidence to one LLM call;
@@ -27,7 +27,7 @@ Each round performs the following sequence:
 7. archive a conjecture only when correctness, novelty, simplicity, and value all meet
    the Notebook threshold.
 
-Proof-preserving symbolic manipulations are recorded as evidence rather than new
+Local symbolic manipulations are recorded as evidence rather than new
 conjectures. Non-test successors must select a conjecture pattern, explain what new
 mathematical content they assert, and state how they can be falsified.
 
@@ -53,16 +53,50 @@ models were removed.
 ## Installation
 
 ```bash
-cd /Users/xiangchen/Projects/Llamanujan
 uv sync
 ```
 
-Lean and Mathlib are managed by the project under `formal/`. Verify the environment with:
+The Python environment includes SymPy and mpmath. To exercise the complete local
+search on the seed without a model or API key, run the following from the project root.
 
 ```bash
-cd /Users/xiangchen/Projects/Llamanujan/formal
-lake env lean --version
+uv run python -c 'from llamanujan import build_ramanujan_constant_engine, ramanujan_constant_seed
+engine = build_ramanujan_constant_engine("notebooks/sympy_conjectures.json", llm=None)
+report = engine.discover([ramanujan_constant_seed()])
+print(report.numerical_evidence[0].status)'
 ```
+
+## Symbolic claims and tests
+
+The director supplies JSON. Both search and experiments use the same restricted
+expression parser. For example, this equation fails at n = 1.
+
+```python
+from llamanujan import Binder, Conjecture, Equation, SympyEvaluator
+
+claim = Conjecture(Equation("halves", "n//2", "n/2", (Binder("n", "natural"),)))
+assert claim.validate().status == "validated"
+evidence = SympyEvaluator().evaluate(claim)
+assert dict(evidence.counterexample) == {"n": "1"}
+```
+
+- Use `Equation` and `Proposition` for `exact_finite` tests. Use `Approximation`
+  for `real_approximation`, which checks `Abs(lhs - rhs) < tolerance` at the requested
+  decimal precision and again at 20 and 40 additional digits.
+- Declare each variable as `natural`, `integer`, `rational`, `real` or `boolean`.
+  Use `**` for powers, `/` for exact division, `//` for floor division and `==`
+  for equality in predicates. The parser accepts a subset of SymPy functions
+  including `exp`, `sqrt`, `log`, `Abs`, `factorial`, `binomial` and `fibonacci`.
+  It rejects undeclared names, attribute access and arbitrary calls.
+- Supply up to 64 assignments in `experiment.parameters.samples`, e.g.
+  `[{"x":"1/3"}]`. Otherwise the evaluator looks for explicit equalities in
+  assumptions, then uses a small grid for discrete domains. Real variables
+  require explicit assignments or equality witnesses.
+- `validated` means a supported symbolic statement was constructed. `tested`
+  records finite numerical support. Neither status proves a conjecture.
+  No applicable samples or unresolved checks yield `inconclusive`.
+- New notebook files use schema version 3 and language `sympy`. Choose a fresh
+  path for new runs. Older archives cannot be appended to or used as seeds.
 
 ## LLM configuration
 
@@ -83,7 +117,6 @@ selected with `--llm-profile`.
 ## Run the current experiment
 
 ```bash
-cd /Users/xiangchen/Projects/Llamanujan
 set -a
 source .env
 set +a
@@ -105,6 +138,5 @@ uv run python scripts/trace_seeded_cycle.py --generations 5 \
 ## Tests
 
 ```bash
-cd /Users/xiangchen/Projects/Llamanujan
 uv run python -m unittest discover -s tests
 ```

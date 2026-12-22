@@ -7,9 +7,9 @@ from dataclasses import dataclass
 class ConjecturePattern:
     """A domain-independent schema for inventing a falsifiable mathematical claim.
 
-    Patterns describe changes in mathematical content, rather than proof-preserving
+    Patterns describe changes in mathematical content, rather than symbolic
     rewrites of an existing formula.  The LLM selects a small portfolio of these
-    schemas once per round; concrete Lean statements are then tested locally.
+    schemas once per round; concrete SymPy statements are then tested locally.
     """
 
     name: str
@@ -24,7 +24,7 @@ class ConjecturePattern:
 
     @property
     def capability(self) -> str:
-        forms = ", ".join(self.preferred_forms) or "any formal statement"
+        forms = ", ".join(self.preferred_forms) or "any symbolic statement"
         return (
             f"{self.name}: {self.purpose} Required structural jump: "
             f"{self.required_jump} Preferred forms: {forms}. "

@@ -6,29 +6,27 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from llamanujan.formal import LeanResult, MathlibDeclaration
 from llamanujan.experiment_recording import ExperimentRecorder
-from llamanujan.lean_discovery import (
+from llamanujan.discovery import (
     ExperimentRequest,
-    LeanBinder,
-    LeanApproximation,
-    LeanCandidateAssessment,
-    LeanConjecture,
-    LeanDiscoveryEngine,
-    LeanEquation,
-    LeanProposition,
-    LeanTransformationPlan,
+    Binder,
+    Approximation,
+    CandidateAssessment,
+    Conjecture,
+    DiscoveryEngine,
+    Equation,
+    Proposition,
+    TransformationPlan,
     ReciprocalApproximationTransformation,
     RelativeErrorTransformation,
     SymmetryTransformation,
     ToleranceStrengtheningTransformation,
 )
-from llamanujan.lean_experiments import NumericalEvidence
-from llamanujan.lean_llm import (
-    LLMResponseError,
-    LeanLLMContext,
-    LeanRoundDirective,
-    OpenAICompatibleLeanLLM,
+from llamanujan.experiments import NumericalEvidence
+from llamanujan.director import (
+    LLMContext,
+    RoundDirective,
+    OpenAICompatibleLLM,
 )
 from llamanujan.llm import OpenAICompatibleClient, OpenAICompatibleConfig
 from llamanujan.ramanujan_architecture import (
@@ -58,23 +56,6 @@ class _Transport:
         }
 
 
-class _Verifier:
-    def verify(self, declaration: str, *, imports: tuple[str, ...]) -> LeanResult:
-        del declaration, imports
-        return LeanResult(("fake",), 0, "", "")
-
-
-class _TheoremDatabase:
-    imports = ("Mathlib",)
-
-    def lookup(self, name: str):
-        if name == "Nat.add_comm":
-            return MathlibDeclaration(
-                name, "Nat.add_comm (n m : Nat) : n + m = m + n"
-            )
-        return None
-
-
 class _AlwaysTested:
     name = "always-tested"
 
@@ -93,9 +74,9 @@ class _CapturingRoundOptimizer:
         self.candidates = tuple(candidates)
         self.evidence = context.numerical_evidence
         self.research_evidence = context.research_evidence
-        return LeanRoundDirective(
+        return RoundDirective(
             assessments=tuple(
-                LeanCandidateAssessment(
+                CandidateAssessment(
                     candidate.identifier,
                     0.7,
                     True,
@@ -103,23 +84,6 @@ class _CapturingRoundOptimizer:
                 )
                 for candidate in candidates
             )
-        )
-
-
-class _DatabaseQueryOptimizer:
-    def optimize_round(self, candidates, context, *, invalid=()):
-        del context, invalid
-        return LeanRoundDirective(
-            assessments=tuple(
-                LeanCandidateAssessment(
-                    candidate.identifier,
-                    0.7,
-                    True,
-                    "Keep as a working candidate.",
-                )
-                for candidate in candidates
-            ),
-            database_queries=("Nat.add_comm",),
         )
 
 
@@ -131,9 +95,8 @@ class ArchitectureContractTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(TypeError, "optimize_round"):
-                LeanDiscoveryEngine(
-                    Path(directory) / "lean.json",
-                    verifier=_Verifier(),
+                DiscoveryEngine(
+                    Path(directory) / "sympy.json",
                     llm=LegacyProvider(),  # type: ignore[arg-type]
                 )
 
@@ -144,9 +107,9 @@ class ArchitectureContractTests(unittest.TestCase):
 
             def optimize_round(self, candidates, context, *, invalid=()):
                 self.saturated.append(context.known_scope_saturated)
-                return LeanRoundDirective(
+                return RoundDirective(
                     assessments=tuple(
-                        LeanCandidateAssessment(
+                        CandidateAssessment(
                             candidate.identifier,
                             0.8,
                             True,
@@ -158,15 +121,14 @@ class ArchitectureContractTests(unittest.TestCase):
 
         provider = ContextRecorder()
         with tempfile.TemporaryDirectory() as directory:
-            engine = LeanDiscoveryEngine(
-                Path(directory) / "lean.json",
-                verifier=_Verifier(),  # type: ignore[arg-type]
+            engine = DiscoveryEngine(
+                Path(directory) / "sympy.json",
                 numerical_evaluators=(_AlwaysTested(),),
                 llm=provider,  # type: ignore[arg-type]
                 stagnation_generalization_after=2,
             )
             report = engine.discover(
-                (LeanConjecture(LeanProposition("scalar", "True")),),
+                (Conjecture(Proposition("scalar", "True")),),
                 generations=3,
             )
 
@@ -177,19 +139,13 @@ class ArchitectureContractTests(unittest.TestCase):
         seeds = ramanujan_constant_seeds(precision=60)
         self.assertEqual(seeds, (ramanujan_constant_seed(precision=60),))
         self.assertEqual(len(seeds), 1)
-        self.assertEqual(
-            seeds[0].statement.imports,
-            ("Mathlib", "LlamanujanFormal"),
-        )
-
         with tempfile.TemporaryDirectory() as directory:
             engine = build_ramanujan_constant_engine(
-                Path(directory) / "lean.json", llm=None
+                Path(directory) / "sympy.json", llm=None
             )
 
         self.assertEqual(engine.llm_domain_guidance, "")
         self.assertEqual(engine.research_explorers, ())
-        self.assertEqual(engine.mathlib_seed_declarations, ())
         self.assertFalse(engine.known_scope_saturated)
         self.assertNotIn("Ramanujan", engine.llm_goal)
         self.assertNotIn("modular", engine.llm_goal)
@@ -208,14 +164,14 @@ class ArchitectureContractTests(unittest.TestCase):
             )
         )
 
-    def test_generic_experiment_uses_the_formal_claim_not_stale_parameters(self) -> None:
+    def test_generic_experiment_uses_the_symbolic_claim_not_stale_parameters(self) -> None:
         seed = ramanujan_constant_seeds(precision=60)[0]
-        assert isinstance(seed.statement, LeanApproximation)
+        assert isinstance(seed.statement, Approximation)
         mismatched = replace(
             seed,
             statement=replace(
                 seed.statement,
-                lhs=f"({seed.statement.lhs}) ^ 2",
+                lhs=f"({seed.statement.lhs}) ** 2",
                 name="mismatched_experiment_claim",
             ),
         )
@@ -224,10 +180,10 @@ class ArchitectureContractTests(unittest.TestCase):
 
         self.assertEqual(evidence.status, "falsified")
         self.assertEqual(evidence.evaluator, "real_approximation")
-        self.assertIn('"parameter_source": "formal_claim"', evidence.diagnostic)
+        self.assertIn('"parameter_source": "symbolic_claim"', evidence.diagnostic)
 
     def test_frontier_evidence_can_be_the_source_of_an_evolution_plan(self) -> None:
-        seed = LeanConjecture(LeanProposition("seed", "True"))
+        seed = Conjecture(Proposition("seed", "True"))
         evidence = ResearchEvidence(
             "frontier-eta-d8",
             "eta-cm-algebraic-relation",
@@ -237,7 +193,6 @@ class ArchitectureContractTests(unittest.TestCase):
             status="literature-review-required",
         )
         response = {
-            "database_queries": ["Nat.add_comm"],
             "assessments": [
                 {
                     "id": seed.identifier,
@@ -253,7 +208,7 @@ class ArchitectureContractTests(unittest.TestCase):
                     "strategy": "transformation",
                     "operation": "formalize_eta_relation",
                     "priority": 0.9,
-                    "rationale": "Turn stable evidence into a falsifiable formal claim.",
+                    "rationale": "Turn stable evidence into a falsifiable symbolic claim.",
                     "parameters": {},
                     "required_experiment": "Re-evaluate at independent precision.",
                 }
@@ -267,7 +222,7 @@ class ArchitectureContractTests(unittest.TestCase):
                     "binders": [],
                     "proposition": "True",
                     "experiment": {
-                        "kind": "lean_finite",
+                        "kind": "exact_finite",
                         "parameters": {},
                         "description": "Check the closed claim.",
                     },
@@ -279,9 +234,9 @@ class ArchitectureContractTests(unittest.TestCase):
             transport=_Transport(response),
         )
 
-        directive = OpenAICompatibleLeanLLM(client).optimize_round(
+        directive = OpenAICompatibleLLM(client).optimize_round(
             (seed,),
-            LeanLLMContext(
+            LLMContext(
                 generation=1,
                 selected=(seed,),
                 research_evidence=(evidence,),
@@ -289,22 +244,20 @@ class ArchitectureContractTests(unittest.TestCase):
         )
 
         self.assertEqual(directive.next_candidates[0].parent_ids, (evidence.id,))
-        self.assertEqual(directive.database_queries, ("Nat.add_comm",))
 
     def test_symbolic_manipulation_reaches_filter_as_evidence_not_population(self) -> None:
-        seed = LeanConjecture(
-            LeanEquation(
+        seed = Conjecture(
+            Equation(
                 "asymmetric",
                 "a + b",
                 "b + a",
-                (LeanBinder("a", "ℤ"), LeanBinder("b", "ℤ")),
+                (Binder("a", "integer"), Binder("b", "integer")),
             )
         )
         llm = _CapturingRoundOptimizer()
         with tempfile.TemporaryDirectory() as directory:
-            report = LeanDiscoveryEngine(
-                Path(directory) / "lean.json",
-                verifier=_Verifier(),
+            report = DiscoveryEngine(
+                Path(directory) / "sympy.json",
                 transformations=(SymmetryTransformation(),),
                 numerical_evaluators=(_AlwaysTested(),),
                 llm=llm,  # type: ignore[arg-type]
@@ -323,82 +276,8 @@ class ArchitectureContractTests(unittest.TestCase):
         self.assertEqual(campaign.payload["symbolic_generated"], 1)
         self.assertEqual(len(campaign.payload["best_survivors"]), 1)
 
-    def test_verified_database_theorem_enters_the_population_as_known(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            report = LeanDiscoveryEngine(
-                Path(directory) / "lean.json",
-                verifier=_Verifier(),
-                knowledge_database=_TheoremDatabase(),  # type: ignore[arg-type]
-                mathlib_seed_declarations=("Nat.add_comm",),
-            ).discover(())
-
-        self.assertEqual(len(report.elaborated), 1)
-        theorem = report.elaborated[0]
-        self.assertEqual(theorem.source_kind, "database")
-        self.assertEqual(theorem.knowledge_status, "known")
-        self.assertEqual(theorem.statement.proposition, "∀ (n m : Nat), n + m = m + n")
-
-    def test_round_director_can_query_database_without_fixed_declarations(self) -> None:
-        seed = LeanConjecture(LeanProposition("seed", "True"))
-        with tempfile.TemporaryDirectory() as directory:
-            report = LeanDiscoveryEngine(
-                Path(directory) / "lean.json",
-                verifier=_Verifier(),
-                llm=_DatabaseQueryOptimizer(),  # type: ignore[arg-type]
-                knowledge_database=_TheoremDatabase(),  # type: ignore[arg-type]
-            ).discover((seed,), generations=2)
-
-        self.assertEqual(report.database_queries, ("Nat.add_comm",))
-        self.assertEqual(report.database_hits, ("Nat.add_comm",))
-        theorem = next(
-            candidate
-            for candidate in report.elaborated
-            if candidate.source_kind == "database"
-        )
-        self.assertEqual(theorem.knowledge_status, "known")
-
-    def test_known_database_theorem_is_routed_to_generalization_without_testing(self) -> None:
-        theorem = LeanConjecture(
-            LeanProposition("known", "True"),
-            source_kind="database",
-            knowledge_status="known",
-        )
-        response = {
-            "assessments": [
-                {
-                    "id": theorem.identifier,
-                    "interestingness_score": 0.1,
-                    "rationale": "Known theorem; useful only as an anchor.",
-                    "correlations": [],
-                }
-            ],
-            "plans": [
-                {
-                    "conjecture_id": theorem.identifier,
-                    "research_state": "known_scope_saturated",
-                    "strategy": "generalization",
-                    "operation": "cross_theory_boundary",
-                    "priority": 0.8,
-                    "rationale": "Broaden the theorem beyond its database scope.",
-                    "parameters": {},
-                    "required_experiment": "Test the broader family.",
-                }
-            ],
-            "next_candidates": [],
-        }
-        client = OpenAICompatibleClient(
-            OpenAICompatibleConfig("https://example.test/v1", "token", "model"),
-            transport=_Transport(response),
-        )
-
-        directive = OpenAICompatibleLeanLLM(client).optimize_round(
-            (theorem,), LeanLLMContext(generation=0, selected=(theorem,))
-        )
-
-        self.assertEqual(directive.plans[0].strategy, "generalization")
-
     def test_round_candidate_is_bound_to_its_evolution_plan_and_experiment(self) -> None:
-        seed = LeanConjecture(LeanProposition("seed", "True"), status="elaborated")
+        seed = Conjecture(Proposition("seed", "True"), status="validated")
         response = {
             "assessments": [
                 {
@@ -429,7 +308,7 @@ class ArchitectureContractTests(unittest.TestCase):
                     "binders": [],
                     "proposition": "True",
                     "experiment": {
-                        "kind": "lean_finite",
+                        "kind": "exact_finite",
                         "parameters": {},
                         "description": "Evaluate the closed proposition.",
                     },
@@ -440,9 +319,9 @@ class ArchitectureContractTests(unittest.TestCase):
             OpenAICompatibleConfig("https://example.test/v1", "token", "model"),
             transport=_Transport(response),
         )
-        directive = OpenAICompatibleLeanLLM(client).optimize_round(
+        directive = OpenAICompatibleLLM(client).optimize_round(
             (seed,),
-            LeanLLMContext(
+            LLMContext(
                 generation=0,
                 selected=(seed,),
                 numerical_evidence=(NumericalEvidence(seed.identifier, "tested", 1),),
@@ -454,10 +333,10 @@ class ArchitectureContractTests(unittest.TestCase):
         self.assertEqual(candidate.parent_ids, (seed.identifier,))
         self.assertEqual(candidate.evolution_strategy, "generalization")
         self.assertEqual(candidate.evolution_operation, "cross_function_boundary")
-        self.assertEqual(candidate.experiment.kind, "lean_finite")  # type: ignore[union-attr]
+        self.assertEqual(candidate.experiment.kind, "exact_finite")  # type: ignore[union-attr]
 
     def test_round_candidate_cannot_bypass_its_plan(self) -> None:
-        seed = LeanConjecture(LeanProposition("seed", "True"), status="elaborated")
+        seed = Conjecture(Proposition("seed", "True"), status="validated")
         response = {
             "assessments": [
                 {
@@ -494,9 +373,9 @@ class ArchitectureContractTests(unittest.TestCase):
             OpenAICompatibleConfig("https://example.test/v1", "token", "model"),
             transport=_Transport(response),
         )
-        directive = OpenAICompatibleLeanLLM(client).optimize_round(
+        directive = OpenAICompatibleLLM(client).optimize_round(
             (seed,),
-            LeanLLMContext(
+            LLMContext(
                 generation=0,
                 selected=(seed,),
                 numerical_evidence=(NumericalEvidence(seed.identifier, "tested", 1),),
@@ -513,29 +392,30 @@ class ArchitectureContractTests(unittest.TestCase):
 
         self.assertEqual(evidence.status, "tested")
         self.assertEqual(evidence.evaluator, "real_approximation")
-        self.assertEqual(evidence.tested_samples, 3)
+        self.assertEqual(evidence.tested_samples, 1)
+        self.assertEqual(len(json.loads(evidence.diagnostic)["runs"]), 3)
         self.assertIn("signed_residual", evidence.diagnostic)
 
     def test_q_correction_uses_generic_real_evaluator(self) -> None:
-        candidate = LeanConjecture(
-            LeanApproximation(
+        candidate = Conjecture(
+            Approximation(
                 "q_correction",
-                "Real.exp (Real.pi * Real.sqrt (163 : ℝ))",
+                "exp(pi * sqrt(163))",
                 (
-                    "(640320 : ℝ) ^ 3 + (744 : ℝ) - "
-                    "(196884 : ℝ) * Real.exp (-(Real.pi * Real.sqrt (163 : ℝ)))"
+                    "(640320) ** 3 + (744) - "
+                    "(196884) * exp(-(pi * sqrt(163)))"
                 ),
-                "(1 : ℝ) / 10 ^ 24",
-                imports=("Mathlib",),
+                "(1) / 10 ** 24",
             ),
-            experiment=ExperimentRequest("lean_finite", (("precision", "70"),)),
+            experiment=ExperimentRequest("real_approximation", (("precision", "70"),)),
         )
 
         evidence = StructuredExperimentEvaluator().evaluate(candidate)
 
         self.assertEqual(evidence.status, "tested")
         self.assertEqual(evidence.evaluator, "real_approximation")
-        self.assertEqual(evidence.tested_samples, 3)
+        self.assertEqual(evidence.tested_samples, 1)
+        self.assertEqual(len(json.loads(evidence.diagnostic)["runs"]), 3)
 
     def test_informative_approximation_transformations_are_executable(self) -> None:
         seed = ramanujan_constant_seed(precision=50)
@@ -553,16 +433,11 @@ class ArchitectureContractTests(unittest.TestCase):
         evidence = [evaluator.evaluate(candidate) for candidate, _ in results]
 
         self.assertEqual([item.status for item in evidence], ["tested", "tested", "falsified"])
-        self.assertEqual(
-            [dict(candidate.experiment.parameters)["symbolic_view"] for candidate, _ in results],
-            ["relative_error", "reciprocal", "direct"],
-        )
-        self.assertIsNone(results[2][0].formal_rule)
 
     def test_seeded_architecture_does_not_search_by_side_swapping(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             engine = build_ramanujan_constant_engine(
-                Path(directory) / "lean.json", llm=None
+                Path(directory) / "sympy.json", llm=None
             )
 
         self.assertNotIn(
@@ -576,8 +451,8 @@ class ArchitectureContractTests(unittest.TestCase):
 
     def test_notebook_is_archival_and_never_implicitly_seeds_a_run(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            notebook = Path(directory) / "lean.json"
-            seed = LeanConjecture(LeanProposition("remembered", "True"))
+            notebook = Path(directory) / "sympy.json"
+            seed = Conjecture(Proposition("remembered", "True"))
             response = {
                 "assessments": [
                     {
@@ -602,20 +477,18 @@ class ArchitectureContractTests(unittest.TestCase):
                 OpenAICompatibleConfig("https://example.test/v1", "token", "model"),
                 transport=_Transport(response),
             )
-            first = LeanDiscoveryEngine(
+            first = DiscoveryEngine(
                 notebook,
-                verifier=_Verifier(),
-                llm=OpenAICompatibleLeanLLM(client),
+                llm=OpenAICompatibleLLM(client),
             ).discover((seed,))
 
-            report = LeanDiscoveryEngine(
+            report = DiscoveryEngine(
                 notebook,
-                verifier=_Verifier(),
             ).discover(())
 
-        self.assertEqual(first.notebook_written, (first.elaborated[0],))
+        self.assertEqual(first.notebook_written, (first.validated[0],))
         self.assertEqual(report.generations, 0)
-        self.assertEqual(report.elaborated, ())
+        self.assertEqual(report.validated, ())
 
     def test_qualified_round_is_checkpointed_before_a_later_interrupt(self) -> None:
         class InterruptAfterFirstRound:
@@ -628,15 +501,15 @@ class ArchitectureContractTests(unittest.TestCase):
                 if self.calls > 1:
                     raise KeyboardInterrupt
                 candidate = candidates[0]
-                successor = LeanConjecture(
-                    LeanProposition("successor", "True ∧ True"),
+                successor = Conjecture(
+                    Proposition("successor", "True and True"),
                     generation=1,
                     parent_ids=(candidate.identifier,),
                     transformation="llm-generalization-test",
                 )
-                return LeanRoundDirective(
+                return RoundDirective(
                     assessments=(
-                        LeanCandidateAssessment(
+                        CandidateAssessment(
                             candidate.identifier,
                             0.95,
                             True,
@@ -648,7 +521,7 @@ class ArchitectureContractTests(unittest.TestCase):
                         ),
                     ),
                     plans=(
-                        LeanTransformationPlan(
+                        TransformationPlan(
                             candidate.identifier,
                             "search_parameter_family",
                             0.9,
@@ -660,12 +533,11 @@ class ArchitectureContractTests(unittest.TestCase):
                 )
 
         with tempfile.TemporaryDirectory() as directory:
-            notebook = Path(directory) / "lean.json"
+            notebook = Path(directory) / "sympy.json"
             result_dir = Path(directory) / "experiment"
-            seed = LeanConjecture(LeanProposition("seed", "True"))
-            engine = LeanDiscoveryEngine(
+            seed = Conjecture(Proposition("seed", "True"))
+            engine = DiscoveryEngine(
                 notebook,
-                verifier=_Verifier(),
                 llm=InterruptAfterFirstRound(),
                 experiment_recorder=ExperimentRecorder(result_dir),
             )
@@ -699,8 +571,8 @@ class ArchitectureContractTests(unittest.TestCase):
 
     def test_low_quality_candidate_is_not_written_to_notebook(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            notebook = Path(directory) / "lean.json"
-            seed = LeanConjecture(LeanProposition("routine", "True"))
+            notebook = Path(directory) / "sympy.json"
+            seed = Conjecture(Proposition("routine", "True"))
             response = {
                 "assessments": [
                     {
@@ -723,10 +595,9 @@ class ArchitectureContractTests(unittest.TestCase):
                 OpenAICompatibleConfig("https://example.test/v1", "token", "model"),
                 transport=_Transport(response),
             )
-            report = LeanDiscoveryEngine(
+            report = DiscoveryEngine(
                 notebook,
-                verifier=_Verifier(),
-                llm=OpenAICompatibleLeanLLM(client),
+                llm=OpenAICompatibleLLM(client),
                 llm_interestingness_threshold=0.6,
                 llm_notebook_quality_threshold=0.8,
             ).discover((seed,))
@@ -736,13 +607,13 @@ class ArchitectureContractTests(unittest.TestCase):
             self.assertFalse(notebook.exists())
 
     def test_open_functional_equation_uses_default_nat_grid(self) -> None:
-        candidate = LeanConjecture(
-            LeanApproximation(
+        candidate = Conjecture(
+            Approximation(
                 "ramanujan_reciprocal_power_functional_equation",
-                "(Real.exp (Real.pi / Real.sqrt (n : ℝ))) ^ n",
-                "Real.exp (Real.pi * Real.sqrt (n : ℝ))",
-                "(1 : ℝ) / 10 ^ 8",
-                binders=(LeanBinder("n", "ℕ"),),
+                "(exp(pi / sqrt(n))) ** n",
+                "exp(pi * sqrt(n))",
+                "(1) / 10 ** 8",
+                binders=(Binder("n", "natural"),),
                 assumptions=("0 < n",),
             ),
             experiment=ExperimentRequest("real_approximation", (("precision", "40"),)),
@@ -756,15 +627,15 @@ class ArchitectureContractTests(unittest.TestCase):
         self.assertNotIn("closed claim", evidence.diagnostic)
 
     def test_open_family_uses_equality_witnesses_in_assumptions(self) -> None:
-        candidate = LeanConjecture(
-            LeanApproximation(
+        candidate = Conjecture(
+            Approximation(
                 "heegner_cube_plus_744_family",
-                "Real.exp (Real.pi * Real.sqrt (n : ℝ))",
-                "((m : ℝ) ^ 3 + (744 : ℝ))",
-                "(1 : ℝ) / 10 ^ 3",
-                binders=(LeanBinder("n", "ℕ"), LeanBinder("m", "ℕ")),
+                "exp(pi * sqrt(n))",
+                "((m) ** 3 + (744))",
+                "(1) / 10 ** 3",
+                binders=(Binder("n", "natural"), Binder("m", "natural")),
                 assumptions=(
-                    "(n = 43 ∧ m = 960) ∨ (n = 67 ∧ m = 5280) ∨ (n = 163 ∧ m = 640320)",
+                    "(n == 43 and m == 960) or (n == 67 and m == 5280) or (n == 163 and m == 640320)",
                 ),
             ),
             experiment=ExperimentRequest("real_approximation", (("precision", "40"),)),
@@ -776,14 +647,30 @@ class ArchitectureContractTests(unittest.TestCase):
         self.assertEqual(evidence.tested_samples, 3)
         self.assertEqual(evidence.applicable_samples, 3)
 
+    def test_correction_improves_the_bound_on_the_four_pairs(self) -> None:
+        family = Approximation(
+            "heegner", "exp(pi*sqrt(d))", "m**3 + 744", "1/10**4",
+            binders=(Binder("d", "natural"), Binder("m", "natural")),
+            assumptions=(
+                "(d == 19 and m == 96) or (d == 43 and m == 960) or "
+                "(d == 67 and m == 5280) or (d == 163 and m == 640320)",
+            ),
+        )
+        evaluator = StructuredExperimentEvaluator()
+        self.assertTrue(evaluator.evaluate(Conjecture(family)).is_counterexample)
+        corrected = replace(family, rhs="m**3 + 744 - 196884*exp(-pi*sqrt(d))")
+        evidence = evaluator.evaluate(Conjecture(corrected))
+        self.assertEqual(evidence.status, "tested")
+        self.assertEqual(evidence.applicable_samples, 4)
+
     def test_open_claim_honors_explicit_samples_and_can_falsify(self) -> None:
-        candidate = LeanConjecture(
-            LeanApproximation(
+        candidate = Conjecture(
+            Approximation(
                 "linear_miss",
-                "Real.exp (n : ℝ)",
-                "(n : ℝ)",
-                "(1 : ℝ) / 10 ^ 2",
-                binders=(LeanBinder("n", "ℕ"),),
+                "exp(n)",
+                "(n)",
+                "(1) / 10 ** 2",
+                binders=(Binder("n", "natural"),),
                 assumptions=("0 < n",),
             ),
             experiment=ExperimentRequest(
@@ -801,16 +688,16 @@ class ArchitectureContractTests(unittest.TestCase):
         evidence = StructuredExperimentEvaluator().evaluate(candidate)
 
         self.assertEqual(evidence.status, "falsified")
-        self.assertEqual(dict(evidence.counterexample)["n"], "1.0")
+        self.assertEqual(dict(evidence.counterexample)["n"], "1")
 
     def test_real_binder_without_samples_is_an_experiment_error(self) -> None:
-        candidate = LeanConjecture(
-            LeanApproximation(
+        candidate = Conjecture(
+            Approximation(
                 "open_real",
-                "Real.exp x",
-                "Real.exp x",
-                "(1 : ℝ) / 10 ^ 8",
-                binders=(LeanBinder("x", "ℝ"),),
+                "exp(x)",
+                "exp(x)",
+                "(1) / 10 ** 8",
+                binders=(Binder("x", "real"),),
                 assumptions=("0 < x",),
             ),
             experiment=ExperimentRequest("real_approximation"),
@@ -819,7 +706,7 @@ class ArchitectureContractTests(unittest.TestCase):
         evidence = StructuredExperimentEvaluator().evaluate(candidate)
 
         self.assertEqual(evidence.status, "error")
-        self.assertIn("sample assignments", evidence.diagnostic)
+        self.assertIn("explicit samples", evidence.diagnostic)
 
 
 if __name__ == "__main__":

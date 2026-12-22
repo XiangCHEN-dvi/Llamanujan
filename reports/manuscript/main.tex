@@ -13,13 +13,16 @@
 \usepackage{cleveref}       % smart cross-referencing
 \usepackage{lipsum}         % Can be removed after putting your text content
 \usepackage{graphicx}
+\usepackage{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
 \usepackage{natbib}
 \usepackage{doi}
 
-\title{Llamanujan}
-\author{
-    Xiang Chen\\
-	\texttt{xiangchen.ai@outlook.com}
+\title{Llamanujan: An LLM-Based Mathematical \\ Conjecture Generation System}
+\author{Xiang Chen \& Huanhuan Xia \\
+Zhongguancun Academy \& Zhongguancun Institute of Artificial Intelligence, Beijing, China \\
+\texttt{chenxiang@bza.edu.cn} \& \texttt{huanhuanxia@zgci.ac.cn}
 }
 
 % Uncomment to override  the `A preprint' in the header
@@ -31,9 +34,17 @@
 \maketitle
 
 \begin{abstract}
+We present Llamanujan, an LLM-based mathematical conjecture generation system inspired by Ramanujan's working style. The system maintains a population of conjectures. SymPy handles symbolic manipulation and numerical experiments, while an LLM selects research directions and proposes new conjectures. In a 20-round case study with an earlier prototype, a single near-integer observation led to a family of related Heegner numbers and a correction from the modular $j$-expansion.
 \end{abstract}
 
+
+
 \section{Introduction}
+Srinivasa Ramanujan was an extraordinary Indian mathematician and remains an enduring emblem of mathematical intuition. He discovered thousands of formulas and identities, and made profound contributions to number theory, infinite series, and continued fractions. The working style of Ramanujan offers a very inspiring example for LLM-based mathematical discovery: strong intuition, massive computation, extensive memory, and pattern recognition, enabling him to move rapidly from examples to conjectures, with rigorous verification often following afterwards.
+
+Computer-assisted conjecture generation has progressed from specialized search to open-ended discovery. The Ramanujan Machine uses numerical search to generate conjectural formulas for fundamental constants \citep{raayoni2021generating}. FERMAT provides a symbolic environment for automated theory formation and employs an LLM-based evolutionary algorithm to learn interestingness measures \citep{tsoukalas2025learning}. MoonShine centers autonomous mathematical research on conjecture generation \citep{chen2026moonshine}, while Iteris combines numerical experiments, constructions, and proof development in iterative research loops \citep{chen2026iteris}.
+
+In this work, we introduce Llamanujan, a Ramanujan-inspired mathematical conjecture generation system. It maintains a population of conjectures using an evolutionary architecture that coordinates symbolic manipulation, LLM reasoning, and numerical experimentation. Across the loop, symbolic and numerical methods perform local experiments, while the LLM sets the global research direction.
 
 \section{Related Work}
 
@@ -51,7 +62,55 @@
 Mathlib \citep{lean2020}, Matlas \citep{ju2026matlas}, LeanSearch \citep{gao2026leansearch}, LeanDojo \citep{yang2023leandojo}, MiniF2F \citep{zheng2022miniff}.
 
 
+\begin{figure}[t]
+\centering
+\resizebox{\linewidth}{!}{%
+\input{llamanujan_architecture.tex}%
+}
+\caption{Architecture of Llamanujan.}
+\label{fig:llamanujan-architecture}
+\end{figure}
+
+
+\section{Methodology}
+
+As shown in Figure~\ref{fig:llamanujan-architecture}, Llamanujan evolves a population of conjectures through three phases. Persistence \& Initialization starts each run from explicit seeds and maintains a separate archive of selected results. Trial \& Error explores candidate formulas locally. During Evaluation \& Evolution, one LLM call per round assesses the evidence and proposes the next population.
+
+Each candidate specifies an equation, a predicate, or an approximation with an explicit tolerance. The system parses the expressions into SymPy using declared variables, domains, and assumptions. Successful parsing establishes that the expressions are supported. It leaves the truth of the conjecture open.
+
+Local search applies symbolic transformations and executes structural searches proposed in the previous round. Numerical experiments use the same expressions, with exact substitutions for finite tests and increasing precision for approximate identities. Local variants, residuals, and counterexamples inform the LLM's proposals for transformation, generalization, or specialization. A candidate must pass the numerical filter and meet separate thresholds for estimated correctness, novelty, simplicity, and mathematical value to enter the notebook.
+
+
+
+\section{Experiments}
+
+\subsection{Seeded with Ramanujan's Constant}
+
+The following run used an earlier prototype, before the migration to SymPy. Its sole initial conjecture concerned \emph{Ramanujan's constant},
+\begin{equation}
+    e^{\pi\sqrt{163}}
+    = 262537412640768743.999999999999250\ldots
+    \approx 640320^3+744.
+\end{equation}
+A 20-round run with \texttt{deepseek-v4-pro-0813} first linked the isolated near-integer to the class-number-one Heegner family
+$(d,N_d)\in\{(19,96),(43,960),(67,5280),(163,640320)\}$,
+and identified the leading $j$-expansion correction
+\begin{equation}
+e^{\pi\sqrt{d}}\approx N_d^3+744-196884\,e^{-\pi\sqrt{d}}.
+\end{equation}
+The residuals, approximately $2.74\times10^{-5}$ at $d=19$ and $3.12\times10^{-28}$ at $d=163$, track the next coefficient $21493760\,e^{-2\pi\sqrt{d}}$. The same correction was then rewritten as the quadratic surd
+\begin{equation}
+e^{\pi\sqrt{d}}
+\approx
+\frac{(N_d^3+744)+\sqrt{(N_d^3+744)^2-4\cdot196884}}{2},
+\end{equation}
+the attracting fixed point of $x=N_d^3+744-196884/x$, which holds on the four classical pairs (residuals $\approx 2.75\times10^{-11}$ and $9.92\times10^{-16}$ at $d=43$ and $d=67$). The run therefore remained focused on a single modular mechanism, moving from a single near-integer to a finite family, a truncated $j$-expansion, and an equivalent fixed-point form.
+
+
 \section{Conclusion}
+
+Llamanujan combines symbolic manipulation and numerical experiments with LLM-guided research decisions. The preliminary case study illustrates how a single observation can lead to a family of conjectures. Evaluating how reliably the SymPy implementation recovers such structures remains future work.
+
 
 
 \bibliographystyle{unsrtnat}

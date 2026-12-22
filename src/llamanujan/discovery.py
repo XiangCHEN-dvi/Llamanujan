@@ -9,151 +9,33 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Mapping, Protocol, TypeAlias
+from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias
 
-from .formal import (
-    LeanConfigurationError,
-    LeanResult,
-    LeanTimeoutError,
-    LeanVerifier,
-    MathlibDatabase,
+import sympy as sp
+
+from .symbolic import (
+    Approximation, Binder, Equation, Proposition, Statement, compile_statement, sample_value,
 )
 
 if TYPE_CHECKING:
     from .experiment_recording import ExperimentRecorder
     from .knowledge import KnowledgeIndex
-    from .lean_experiments import NumericalEvaluator, NumericalEvidence
-    from .lean_llm import LeanLLMProvider
+    from .experiments import NumericalEvaluator, NumericalEvidence
+    from .director import LLMProvider
     from .local_search import LocalSearchBudget
     from .research_evidence import ResearchEvidence, ResearchExplorer, ResearchOperator
 
 
-_LEAN_NAME_COMPONENT = r"(?:[^\W\d]|_)(?:\w|')*"
-_LEAN_IDENTIFIER = re.compile(_LEAN_NAME_COMPONENT, re.UNICODE)
-_LEAN_QUALIFIED_NAME = re.compile(
-    rf"{_LEAN_NAME_COMPONENT}(?:\.{_LEAN_NAME_COMPONENT})*", re.UNICODE
-)
 LOGGER = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True)
-class LeanBinder:
-    """A variable declaration written directly in Lean syntax."""
-
-    name: str
-    type: str
-
-    def __post_init__(self) -> None:
-        _validate_identifier(self.name, "binder")
-        if not self.type.strip():
-            raise ValueError("binder type must not be empty")
-
-    def render(self) -> str:
-        return f"({self.name} : {self.type})"
-
-
-@dataclass(frozen=True)
-class LeanProposition:
-    """An arbitrary proposition whose authoritative representation is Lean code."""
-
-    name: str
-    proposition: str
-    binders: tuple[LeanBinder, ...] = ()
-    imports: tuple[str, ...] = ("LlamanujanFormal",)
-    namespace: str = "Llamanujan.Generated"
-
-    def __post_init__(self) -> None:
-        _validate_statement_header(self.name, self.proposition, self.imports, self.namespace)
-
-    def render_definition(self) -> str:
-        return _render_definition(
-            self.namespace, self.name, self.binders, self.proposition
-        )
-
-    def to_dict(self) -> dict[str, object]:
-        return {"kind": "proposition", **asdict(self)}
-
-
-@dataclass(frozen=True)
-class LeanEquation:
-    """A typed equation represented by Lean terms, binders, and assumptions."""
-
-    name: str
-    lhs: str
-    rhs: str
-    binders: tuple[LeanBinder, ...] = ()
-    assumptions: tuple[str, ...] = ()
-    imports: tuple[str, ...] = ("LlamanujanFormal",)
-    namespace: str = "Llamanujan.Generated"
-
-    def __post_init__(self) -> None:
-        _validate_statement_header(self.name, self.proposition, self.imports, self.namespace)
-
-    @property
-    def proposition(self) -> str:
-        body = f"({self.lhs}) = ({self.rhs})"
-        for assumption in reversed(self.assumptions):
-            if not assumption.strip():
-                raise ValueError("assumptions must not be empty")
-            body = f"({assumption}) → {body}"
-        return body
-
-    def render_definition(self) -> str:
-        return _render_definition(
-            self.namespace, self.name, self.binders, self.proposition
-        )
-
-    def to_dict(self) -> dict[str, object]:
-        return {"kind": "equation", **asdict(self)}
-
-
-@dataclass(frozen=True)
-class LeanApproximation:
-    """A typed Lean inequality asserting that two expressions are close."""
-
-    name: str
-    lhs: str
-    rhs: str
-    tolerance: str
-    binders: tuple[LeanBinder, ...] = ()
-    assumptions: tuple[str, ...] = ()
-    imports: tuple[str, ...] = ("LlamanujanFormal",)
-    namespace: str = "Llamanujan.Generated"
-
-    def __post_init__(self) -> None:
-        _validate_statement_header(self.name, self.proposition, self.imports, self.namespace)
-        if not self.tolerance.strip():
-            raise ValueError("approximation tolerance must not be empty")
-
-    @property
-    def proposition(self) -> str:
-        body = f"abs (({self.lhs}) - ({self.rhs})) < ({self.tolerance})"
-        for assumption in reversed(self.assumptions):
-            if not assumption.strip():
-                raise ValueError("assumptions must not be empty")
-            body = f"({assumption}) → {body}"
-        return body
-
-    def render_definition(self) -> str:
-        return _render_definition(
-            self.namespace, self.name, self.binders, self.proposition
-        )
-
-    def to_dict(self) -> dict[str, object]:
-        return {"kind": "approximation", **asdict(self)}
-
-
-LeanStatement: TypeAlias = LeanProposition | LeanEquation | LeanApproximation
 ConjectureStatus: TypeAlias = Literal[
-    "proposed", "elaborated", "invalid", "unverified"
+    "proposed", "validated", "invalid"
 ]
 EvolutionStrategy: TypeAlias = Literal[
     "transformation", "generalization", "specialization", "numerical_test"
 ]
 KnowledgeStatus: TypeAlias = Literal["unknown", "known"]
-FormalValidationLevel: TypeAlias = Literal[
-    "proposed", "well_typed", "derived", "proved", "invalid", "unverified"
-]
 MathematicalForm: TypeAlias = Literal[
     "scalar",
     "sequence",
@@ -187,14 +69,14 @@ class ExperimentRequest:
 
 
 @dataclass(frozen=True)
-class LeanConjecture:
-    """A conjecture plus search provenance; its statement remains Lean-native."""
+class Conjecture:
+    """A conjecture plus search provenance; its statement remains SymPy-native."""
 
-    statement: LeanStatement
+    statement: Statement
     generation: int = 0
     parent_ids: tuple[str, ...] = ()
     transformation: str = "seed"
-    formal_rule: str | None = None
+    symbolic_rule: str | None = None
     evolution_strategy: EvolutionStrategy | None = None
     evolution_operation: str | None = None
     experiment: ExperimentRequest | None = None
@@ -202,9 +84,7 @@ class LeanConjecture:
     diagnostic: str = ""
     source_kind: str = "seed"
     knowledge_status: KnowledgeStatus = "unknown"
-    formal_validation: FormalValidationLevel = "proposed"
     mathematical_form: MathematicalForm = "scalar"
-    derivation: str | None = None
     conjecture_pattern: str | None = None
     novelty_mechanism: str | None = None
     falsification_condition: str | None = None
@@ -212,8 +92,6 @@ class LeanConjecture:
     def __post_init__(self) -> None:
         if self.generation < 0:
             raise ValueError("generation must be non-negative")
-        if self.formal_rule is not None:
-            _validate_qualified_name(self.formal_rule, "formal rule")
         if self.evolution_operation is not None and not self.evolution_operation.strip():
             raise ValueError("evolution operation must not be empty")
         if not self.source_kind.strip():
@@ -227,8 +105,6 @@ class LeanConjecture:
             "differential_equation",
         }:
             raise ValueError("unsupported mathematical form")
-        if self.derivation is not None and not self.derivation.strip():
-            raise ValueError("derivation source must not be empty")
         for field_name, value in (
             ("conjecture pattern", self.conjecture_pattern),
             ("novelty mechanism", self.novelty_mechanism),
@@ -244,41 +120,24 @@ class LeanConjecture:
             ensure_ascii=False,
             sort_keys=True,
         ).encode("utf-8")
-        return "lean-" + hashlib.sha256(payload).hexdigest()[:20]
+        return "sympy-" + hashlib.sha256(payload).hexdigest()[:20]
 
-    def with_result(self, result: LeanResult) -> LeanConjecture:
-        return replace(
-            self,
-            status="elaborated" if result.successful else "invalid",
-            diagnostic=result.diagnostic,
-            formal_validation=(
-                "proved"
-                if result.successful and self.knowledge_status == "known"
-                else "derived"
-                if result.successful and self.derivation is not None
-                else "well_typed"
-                if result.successful
-                else "invalid"
-            ),
-        )
-
-    def with_verification_error(self, diagnostic: str) -> LeanConjecture:
-        return replace(
-            self,
-            status="unverified",
-            diagnostic=diagnostic,
-            formal_validation="unverified",
-        )
+    def validate(self) -> Conjecture:
+        try:
+            compile_statement(self.statement)
+        except (ArithmeticError, SyntaxError, ValueError, TypeError, RecursionError, NotImplementedError) as error:
+            return replace(self, status="invalid", diagnostic=str(error))
+        return replace(self, status="validated", diagnostic="")
 
     def to_dict(self) -> dict[str, object]:
         return {
             "id": self.identifier,
-            "language": "lean4",
+            "language": "sympy",
             "statement": self.statement.to_dict(),
             "generation": self.generation,
             "parent_ids": list(self.parent_ids),
             "transformation": self.transformation,
-            "formal_rule": self.formal_rule,
+            "symbolic_rule": self.symbolic_rule,
             "evolution_strategy": self.evolution_strategy,
             "evolution_operation": self.evolution_operation,
             "experiment": self.experiment.to_dict() if self.experiment else None,
@@ -286,25 +145,14 @@ class LeanConjecture:
             "diagnostic": self.diagnostic,
             "source_kind": self.source_kind,
             "knowledge_status": self.knowledge_status,
-            "formal_validation": self.formal_validation,
             "mathematical_form": self.mathematical_form,
-            "derivation": self.derivation,
             "conjecture_pattern": self.conjecture_pattern,
             "novelty_mechanism": self.novelty_mechanism,
             "falsification_condition": self.falsification_condition,
         }
 
-    def render_verification_declaration(self) -> str:
-        declaration = self.statement.render_definition()
-        return (
-            declaration
-            if self.derivation is None
-            else declaration + "\n\n" + self.derivation.rstrip()
-        )
-
-
 @dataclass(frozen=True)
-class LeanCorrelation:
+class Correlation:
     """An LLM-proposed semantic relationship between two existing candidates."""
 
     related_id: str
@@ -321,14 +169,14 @@ class LeanCorrelation:
 
 
 @dataclass(frozen=True)
-class LeanCandidateAssessment:
+class CandidateAssessment:
     """Non-authoritative LLM correlation and interestingness assessment."""
 
     conjecture_id: str
     interestingness_score: float
     selected: bool
     rationale: str
-    correlations: tuple[LeanCorrelation, ...] = ()
+    correlations: tuple[Correlation, ...] = ()
     evaluator: str = "llm"
     correctness_score: float = 0.0
     novelty_score: float = 0.0
@@ -373,7 +221,7 @@ class LeanCandidateAssessment:
 
 
 @dataclass(frozen=True)
-class LeanTransformationPlan:
+class TransformationPlan:
     """An LLM-selected, structured direction before candidate source is generated."""
 
     conjecture_id: str
@@ -420,518 +268,201 @@ class LeanTransformationPlan:
         }
 
 
-class LeanTransformation(Protocol):
+class Transformation(Protocol):
     name: str
-    formal_rule: str
 
-    def apply(self, conjecture: LeanConjecture) -> Sequence[LeanConjecture]:
+    def apply(self, conjecture: Conjecture) -> Sequence[Conjecture]:
         ...
 
 
-@dataclass(frozen=True)
-class SymmetryTransformation:
-    """Swap equality sides under Lean's proved symmetry rule."""
-
-    name: str = "equation-symmetry"
-    formal_rule: str = "Llamanujan.Equation.symm_holds_iff"
-
-    def apply(self, conjecture: LeanConjecture) -> Sequence[LeanConjecture]:
-        statement = conjecture.statement
-        if not isinstance(statement, LeanEquation):
-            return ()
-        transformed = replace(
-            statement,
-            name=f"{statement.name}_symm_g{conjecture.generation + 1}",
-            lhs=statement.rhs,
-            rhs=statement.lhs,
-        )
-        return (
-            LeanConjecture(
-                statement=transformed,
-                generation=conjecture.generation + 1,
-                parent_ids=(conjecture.identifier,),
-                transformation=self.name,
-                formal_rule=self.formal_rule,
-                evolution_strategy="transformation",
-                evolution_operation=self.name,
-                source_kind="local-manipulation",
-            ),
-        )
+def _variation(parent: Conjecture, name: str, lhs: sp.Expr | str, rhs: sp.Expr | str,
+               *, tolerance: sp.Expr | None = None, guards: tuple[sp.Basic, ...] = ()) -> Conjecture:
+    statement = parent.statement
+    compiled = compile_statement(statement)
+    conditions = tuple(str(g) for g in (*compiled.guards, *guards) if g != sp.true)
+    updated = replace(
+        statement, name=f"{statement.name}_{name.replace('-', '_')}",
+        lhs=str(lhs), rhs=str(rhs),
+        assumptions=tuple(dict.fromkeys((*statement.assumptions, *conditions))),
+        **({"tolerance": str(tolerance)} if tolerance is not None else {}),
+    )
+    return Conjecture(
+        updated, generation=parent.generation + 1, parent_ids=(parent.identifier,),
+        transformation=name, symbolic_rule=name, source_kind="local-manipulation",
+        experiment=parent.experiment, evolution_strategy="transformation",
+        evolution_operation=name, mathematical_form=parent.mathematical_form,
+    )
 
 
-@dataclass(frozen=True)
 class CanonicalEquationOrientation:
-    """Orient an equation toward the shorter, lexically stable left-hand side."""
+    name = "canonical-equation-orientation"
 
-    name: str = "canonical-equation-orientation"
-    formal_rule: str = "Llamanujan.Equation.symm_holds_iff"
-
-    def apply(self, conjecture: LeanConjecture) -> Sequence[LeanConjecture]:
+    def apply(self, conjecture: Conjecture) -> Sequence[Conjecture]:
         statement = conjecture.statement
-        if not isinstance(statement, (LeanEquation, LeanApproximation)):
+        if not isinstance(statement, (Equation, Approximation)):
             return ()
-        lhs_key = (len(statement.lhs), statement.lhs)
-        rhs_key = (len(statement.rhs), statement.rhs)
-        if lhs_key <= rhs_key:
+        if (len(statement.lhs), statement.lhs) <= (len(statement.rhs), statement.rhs):
             return ()
-        transformed = replace(
-            statement,
-            name=f"{statement.name}_canonical_g{conjecture.generation + 1}",
-            lhs=statement.rhs,
-            rhs=statement.lhs,
-        )
-        return (
-            LeanConjecture(
-                statement=transformed,
-                generation=conjecture.generation + 1,
-                parent_ids=(conjecture.identifier,),
-                transformation=self.name,
-                formal_rule=self.formal_rule,
-                evolution_strategy="transformation",
-                evolution_operation=self.name,
-                experiment=conjecture.experiment,
-                source_kind="local-manipulation",
-            ),
-        )
+        return (_variation(conjecture, self.name, statement.rhs, statement.lhs),)
 
 
-@dataclass(frozen=True)
-class ApproximationResidualTransformation:
-    """Expose an approximation as a residual-versus-zero inequality."""
-
-    name: str = "approximation-residual"
-    formal_rule: str = "Llamanujan.Approximation.residual_holds_iff"
-
-    def apply(self, conjecture: LeanConjecture) -> Sequence[LeanConjecture]:
-        statement = conjecture.statement
-        if not isinstance(statement, LeanApproximation):
-            return ()
-        if _is_zero_lean_term(statement.lhs) or _is_zero_lean_term(statement.rhs):
-            return ()
-        transformed = replace(
-            statement,
-            name=f"{statement.name}_residual_g{conjecture.generation + 1}",
-            lhs=f"({statement.lhs}) - ({statement.rhs})",
-            rhs="(0 : ℝ)",
-        )
-        return (
-            LeanConjecture(
-                statement=transformed,
-                generation=conjecture.generation + 1,
-                parent_ids=(conjecture.identifier,),
-                transformation=self.name,
-                formal_rule=self.formal_rule,
-                evolution_strategy="transformation",
-                evolution_operation=self.name,
-                experiment=conjecture.experiment,
-                source_kind="local-manipulation",
-                derivation=_approximation_derivation(
-                    statement,
-                    transformed,
-                    rule_application=(
-                        f"({self.formal_rule} ({statement.lhs}) ({statement.rhs}) "
-                        f"({statement.tolerance})).2 {{parent}}"
-                    ),
-                ),
-            ),
-        )
-
-
-@dataclass(frozen=True)
-class RelativeErrorTransformation:
-    """Normalize an absolute approximation into a dimensionless relative error."""
-
-    name: str = "relative-error-normalization"
-    formal_rule: str = "Llamanujan.Approximation.relative_error_holds_iff"
-
-    def apply(self, conjecture: LeanConjecture) -> Sequence[LeanConjecture]:
-        statement = conjecture.statement
-        if not isinstance(statement, LeanApproximation):
-            return ()
-        if _symbolic_experiment_view(conjecture.experiment) != "direct":
-            return ()
-        if _is_zero_lean_term(statement.rhs):
-            return ()
-        transformed = replace(
-            statement,
-            name=f"{statement.name}_relative_g{conjecture.generation + 1}",
-            lhs=f"({statement.lhs}) / ({statement.rhs})",
-            rhs="(1 : ℝ)",
-            tolerance=f"({statement.tolerance}) / abs ({statement.rhs})",
-            assumptions=(*statement.assumptions, f"({statement.rhs}) ≠ 0"),
-        )
-        return (
-            LeanConjecture(
-                statement=transformed,
-                generation=conjecture.generation + 1,
-                parent_ids=(conjecture.identifier,),
-                transformation=self.name,
-                formal_rule=self.formal_rule,
-                evolution_strategy="transformation",
-                evolution_operation=self.name,
-                experiment=_derived_experiment(conjecture.experiment, "relative_error"),
-                source_kind="local-manipulation",
-                derivation=_approximation_derivation(
-                    statement,
-                    transformed,
-                    rule_application=(
-                        f"({self.formal_rule} ({statement.lhs}) ({statement.rhs}) "
-                        f"({statement.tolerance}) {{extra0}}).2 {{parent}}"
-                    ),
-                ),
-            ),
-        )
-
-
-@dataclass(frozen=True)
-class ReciprocalApproximationTransformation:
-    """Move a nonzero approximation to reciprocal coordinates.
-
-    For exponential problems this exposes the small-q coordinate without embedding
-    any Ramanujan-, modular-form-, or problem-specific rule in the workflow.
-    """
-
-    name: str = "reciprocal-coordinate"
-    formal_rule: str = "Llamanujan.Approximation.reciprocal_error_holds_iff"
-
-    def apply(self, conjecture: LeanConjecture) -> Sequence[LeanConjecture]:
-        statement = conjecture.statement
-        if not isinstance(statement, LeanApproximation):
-            return ()
-        if _symbolic_experiment_view(conjecture.experiment) != "direct":
-            return ()
-        if _is_zero_lean_term(statement.lhs) or _is_zero_lean_term(statement.rhs):
-            return ()
-        transformed = replace(
-            statement,
-            name=f"{statement.name}_reciprocal_g{conjecture.generation + 1}",
-            lhs=f"(1 : ℝ) / ({statement.lhs})",
-            rhs=f"(1 : ℝ) / ({statement.rhs})",
-            tolerance=(
-                f"({statement.tolerance}) / "
-                f"(abs ({statement.lhs}) * abs ({statement.rhs}))"
-            ),
-            assumptions=(
-                *statement.assumptions,
-                f"({statement.lhs}) ≠ 0",
-                f"({statement.rhs}) ≠ 0",
-            ),
-        )
-        return (
-            LeanConjecture(
-                statement=transformed,
-                generation=conjecture.generation + 1,
-                parent_ids=(conjecture.identifier,),
-                transformation=self.name,
-                formal_rule=self.formal_rule,
-                evolution_strategy="transformation",
-                evolution_operation=self.name,
-                experiment=_derived_experiment(conjecture.experiment, "reciprocal"),
-                source_kind="local-manipulation",
-                derivation=_approximation_derivation(
-                    statement,
-                    transformed,
-                    rule_application=(
-                        f"({self.formal_rule} ({statement.lhs}) ({statement.rhs}) "
-                        f"({statement.tolerance}) {{extra0}} {{extra1}}).2 {{parent}}"
-                    ),
-                ),
-            ),
-        )
-
-
-@dataclass(frozen=True)
-class ToleranceStrengtheningTransformation:
-    """Create a strictly stronger, falsifiable approximation conjecture."""
-
-    factor: int = 10
-    name: str = "tolerance-strengthening"
-
-    def __post_init__(self) -> None:
-        if self.factor <= 1:
-            raise ValueError("tolerance strengthening factor must exceed one")
-
-    def apply(self, conjecture: LeanConjecture) -> Sequence[LeanConjecture]:
-        statement = conjecture.statement
-        if not isinstance(statement, LeanApproximation):
-            return ()
-        transformed = replace(
-            statement,
-            name=f"{statement.name}_tol{self.factor}_g{conjecture.generation + 1}",
-            tolerance=f"({statement.tolerance}) / {self.factor}",
-        )
-        return (
-            LeanConjecture(
-                statement=transformed,
-                generation=conjecture.generation + 1,
-                parent_ids=(conjecture.identifier,),
-                transformation=self.name,
-                formal_rule=None,
-                evolution_strategy="specialization",
-                evolution_operation=f"tighten-tolerance-by-{self.factor}",
-                experiment=_derived_experiment(
-                    conjecture.experiment,
-                    _symbolic_experiment_view(conjecture.experiment),
-                ),
-                source_kind="local-manipulation",
-            ),
-        )
-
-
-@dataclass(frozen=True)
-class CongruenceTransformation:
-    """Apply a Lean function term to both sides using `congrArg` soundness."""
-
-    function: str
-    suffix: str
-    name: str = "equation-congruence"
-    formal_rule: str = "Llamanujan.Equation.map_holds"
-
-    def __post_init__(self) -> None:
-        if not self.function.strip():
-            raise ValueError("function must not be empty")
-        _validate_identifier(self.suffix, "transformation suffix")
-
-    def apply(self, conjecture: LeanConjecture) -> Sequence[LeanConjecture]:
-        statement = conjecture.statement
-        if not isinstance(statement, LeanEquation):
-            return ()
-        transformed = replace(
-            statement,
-            name=f"{statement.name}_{self.suffix}_g{conjecture.generation + 1}",
-            lhs=f"({self.function}) ({statement.lhs})",
-            rhs=f"({self.function}) ({statement.rhs})",
-        )
-        return (
-            LeanConjecture(
-                statement=transformed,
-                generation=conjecture.generation + 1,
-                parent_ids=(conjecture.identifier,),
-                transformation=self.name,
-                formal_rule=self.formal_rule,
-                evolution_strategy="transformation",
-                evolution_operation=self.name,
-                source_kind="local-manipulation",
-            ),
-        )
+def _map_equation(parent: Conjecture, name: str, template: str) -> Sequence[Conjecture]:
+    statement = parent.statement
+    if not isinstance(statement, Equation):
+        return ()
+    # Compile both mapped sides through the same parser to retain new domain guards.
+    mapped = replace(statement, lhs=template.replace("{}", f"({statement.lhs})"),
+                     rhs=template.replace("{}", f"({statement.rhs})"))
+    compiled = compile_statement(mapped)
+    return (_variation(parent, name, *compiled.expressions, guards=compiled.guards),)
 
 
 @dataclass(frozen=True)
 class AddBothSidesTransformation:
-    """Add the same Lean term to both sides of an equation."""
-
     term: str
-    suffix: str = "add"
-    name: str = "add-both-sides"
-    formal_rule: str = "Llamanujan.Equation.add_right_holds"
+    name = "add-both-sides"
 
-    def __post_init__(self) -> None:
-        _validate_transformation_term(self.term, self.suffix)
-
-    def apply(self, conjecture: LeanConjecture) -> Sequence[LeanConjecture]:
-        return _map_equation(
-            conjecture,
-            function=f"fun value => value + ({self.term})",
-            suffix=self.suffix,
-            transformation=self.name,
-            formal_rule=self.formal_rule,
-        )
+    def apply(self, conjecture: Conjecture) -> Sequence[Conjecture]:
+        return _map_equation(conjecture, self.name, "{} + (" + self.term + ")")
 
 
 @dataclass(frozen=True)
 class MultiplyBothSidesTransformation:
-    """Multiply both sides by the same Lean term."""
-
     term: str
-    suffix: str = "mul"
-    name: str = "multiply-both-sides"
-    formal_rule: str = "Llamanujan.Equation.multiply_right_holds"
+    name = "multiply-both-sides"
 
-    def __post_init__(self) -> None:
-        _validate_transformation_term(self.term, self.suffix)
-
-    def apply(self, conjecture: LeanConjecture) -> Sequence[LeanConjecture]:
-        return _map_equation(
-            conjecture,
-            function=f"fun value => value * ({self.term})",
-            suffix=self.suffix,
-            transformation=self.name,
-            formal_rule=self.formal_rule,
-        )
+    def apply(self, conjecture: Conjecture) -> Sequence[Conjecture]:
+        return _map_equation(conjecture, self.name, "{} * (" + self.term + ")")
 
 
 @dataclass(frozen=True)
 class PowerTransformation:
-    """Raise both sides to a fixed natural-number exponent."""
-
     exponent: int
-    name: str = "power-both-sides"
-    formal_rule: str = "Llamanujan.Equation.pow_holds"
+    name = "power-both-sides"
 
-    def __post_init__(self) -> None:
-        if self.exponent < 0:
-            raise ValueError("exponent must be non-negative")
+    def apply(self, conjecture: Conjecture) -> Sequence[Conjecture]:
+        if type(self.exponent) is not int or self.exponent < 0:
+            raise ValueError("expected a natural exponent")
+        return _map_equation(conjecture, self.name, "{} ** " + str(self.exponent))
 
-    def apply(self, conjecture: LeanConjecture) -> Sequence[LeanConjecture]:
-        return _map_equation(
-            conjecture,
-            function=f"fun value => value ^ {self.exponent}",
-            suffix=f"pow{self.exponent}",
-            transformation=self.name,
-            formal_rule=self.formal_rule,
-        )
+
+@dataclass(frozen=True)
+class CongruenceTransformation:
+    function: str
+    name = "equation-congruence"
+
+    def apply(self, conjecture: Conjecture) -> Sequence[Conjecture]:
+        if not self.function.isidentifier():
+            raise ValueError("expected a function name")
+        return _map_equation(conjecture, self.name, self.function + "({})")
 
 
 @dataclass(frozen=True)
 class SpecializationTransformation:
-    """Specialize the first (non-dependent) binder to a supplied Lean term."""
-
     value: str
-    suffix: str
-    name: str = "specialize-first-binder"
-    formal_rule: str = "Llamanujan.specializationTransformation"
+    name = "specialize-first-binder"
 
-    def __post_init__(self) -> None:
-        _validate_transformation_term(self.value, self.suffix)
-
-    def apply(self, conjecture: LeanConjecture) -> Sequence[LeanConjecture]:
+    def apply(self, conjecture: Conjecture) -> Sequence[Conjecture]:
         statement = conjecture.statement
-        if not isinstance(statement, LeanEquation) or not statement.binders:
+        if not isinstance(statement, Equation) or not statement.binders:
             return ()
-        first, *remaining = statement.binders
-        # Dependent later binder types need a proper Lean AST substitution, which this
-        # source-level representation intentionally does not attempt.
-        if any(re.search(rf"\b{re.escape(first.name)}\b", binder.type) for binder in remaining):
+        first = statement.binders[0]
+        substitution = {first.symbol: sample_value(first, self.value)}
+        compiled = compile_statement(statement)
+        conditions = tuple(c.xreplace(substitution) for c in (*compiled.guards, *compiled.assumptions))
+        if sp.false in conditions:
             return ()
-
-        def specialize(fragment: str) -> str:
-            return f"(fun ({first.name} : {first.type}) => {fragment}) ({self.value})"
-
-        transformed = replace(
-            statement,
-            name=f"{statement.name}_{self.suffix}_g{conjecture.generation + 1}",
-            lhs=specialize(statement.lhs),
-            rhs=specialize(statement.rhs),
-            assumptions=tuple(specialize(item) for item in statement.assumptions),
-            binders=tuple(remaining),
-        )
-        return (
-            LeanConjecture(
-                statement=transformed,
-                generation=conjecture.generation + 1,
-                parent_ids=(conjecture.identifier,),
-                transformation=self.name,
-                formal_rule=self.formal_rule,
-                evolution_strategy="specialization",
-                evolution_operation=self.name,
-                source_kind="local-manipulation",
-            ),
-        )
+        lhs, rhs = (expr.xreplace(substitution) for expr in compiled.expressions)
+        child = _variation(conjecture, self.name, lhs, rhs)
+        specialized = replace(child.statement, binders=statement.binders[1:],
+                              assumptions=tuple(str(c) for c in conditions if c != sp.true))
+        # Parent sample rows still contain the eliminated variable.
+        return (replace(child, statement=specialized, experiment=ExperimentRequest("exact_finite")),)
 
 
-def _map_equation(
-    conjecture: LeanConjecture,
-    *,
-    function: str,
-    suffix: str,
-    transformation: str,
-    formal_rule: str,
-) -> Sequence[LeanConjecture]:
-    statement = conjecture.statement
-    if not isinstance(statement, LeanEquation):
-        return ()
-    transformed = replace(
-        statement,
-        name=f"{statement.name}_{suffix}_g{conjecture.generation + 1}",
-        lhs=f"({function}) ({statement.lhs})",
-        rhs=f"({function}) ({statement.rhs})",
-    )
-    return (
-        LeanConjecture(
-            statement=transformed,
-            generation=conjecture.generation + 1,
-            parent_ids=(conjecture.identifier,),
-            transformation=transformation,
-            formal_rule=formal_rule,
-            evolution_strategy="transformation",
-            evolution_operation=transformation,
-            source_kind="local-manipulation",
-        ),
-    )
+class SymmetryTransformation:
+    name = "symmetry"
+
+    def apply(self, conjecture: Conjecture) -> Sequence[Conjecture]:
+        statement = conjecture.statement
+        if not isinstance(statement, Equation) or statement.lhs == statement.rhs:
+            return ()
+        # Keep the original spelling even when SymPy canonicalizes both sides.
+        return (_variation(conjecture, self.name, statement.rhs, statement.lhs),)
 
 
-def _approximation_derivation(
-    parent: LeanApproximation,
-    child: LeanApproximation,
-    *,
-    rule_application: str,
-) -> str:
-    """Render a kernel-checkable pointwise implication for a local transformation."""
+@dataclass(frozen=True)
+class ToleranceStrengtheningTransformation:
+    factor: int = 10
+    name = "strengthen-tolerance"
 
-    if parent.binders != child.binders:
-        raise ValueError("approximation derivation requires unchanged binders")
-    if child.assumptions[: len(parent.assumptions)] != parent.assumptions:
-        raise ValueError("derived approximation must preserve parent assumptions")
-    binders = " ".join(binder.render() for binder in parent.binders)
-    header = f"example {binders} :" if binders else "example :"
-    assumption_names = [
-        f"h_assumption_{index}" for index in range(len(child.assumptions))
-    ]
-    parent_application = "h_parent" + "".join(
-        f" {name}" for name in assumption_names[: len(parent.assumptions)]
-    )
-    extras = assumption_names[len(parent.assumptions) :]
-    exact = rule_application.format(
-        parent=parent_application,
-        **{f"extra{index}": name for index, name in enumerate(extras)},
-    )
-    lines = [
-        f"{header} ({parent.proposition}) → ({child.proposition}) := by",
-        "  intro h_parent",
-        *(f"  intro {name}" for name in assumption_names),
-        f"  exact {exact}",
-    ]
-    return "\n".join(lines)
+    def apply(self, conjecture: Conjecture) -> Sequence[Conjecture]:
+        if not isinstance(conjecture.statement, Approximation):
+            return ()
+        if self.factor <= 1:
+            raise ValueError("strengthening factor must exceed one")
+        lhs, rhs, tol = compile_statement(conjecture.statement).expressions
+        return (_variation(conjecture, self.name, lhs, rhs, tolerance=tol / self.factor),)
 
 
-def _validate_transformation_term(term: str, suffix: str) -> None:
-    if not term.strip():
-        raise ValueError("transformation term must not be empty")
-    _validate_identifier(suffix, "transformation suffix")
+class ApproximationResidualTransformation:
+    name = "approximation-residual"
+
+    def apply(self, conjecture: Conjecture) -> Sequence[Conjecture]:
+        if not isinstance(conjecture.statement, Approximation):
+            return ()
+        lhs, rhs, _ = compile_statement(conjecture.statement).expressions
+        if rhs == 0:
+            return ()
+        return (_variation(conjecture, self.name, lhs - rhs, sp.S.Zero),)
 
 
-def _is_zero_lean_term(term: str) -> bool:
-    return re.sub(r"[\s()]", "", term) in {"0", "0:ℝ"}
+class RelativeErrorTransformation:
+    name = "relative-error-normalization"
+
+    def apply(self, conjecture: Conjecture) -> Sequence[Conjecture]:
+        if not isinstance(conjecture.statement, Approximation) or conjecture.symbolic_rule:
+            return ()
+        lhs, rhs, tol = compile_statement(conjecture.statement).expressions
+        if rhs == 0:
+            return ()
+        return (_variation(conjecture, self.name, lhs / rhs, sp.S.One,
+                           tolerance=tol / sp.Abs(rhs), guards=(sp.Ne(rhs, 0),)),)
 
 
-def _symbolic_experiment_view(request: ExperimentRequest | None) -> str:
-    if request is None:
-        return "direct"
-    return dict(request.parameters).get("symbolic_view", "direct")
+class ReciprocalApproximationTransformation:
+    name = "reciprocal-coordinate"
+
+    def apply(self, conjecture: Conjecture) -> Sequence[Conjecture]:
+        if not isinstance(conjecture.statement, Approximation) or conjecture.symbolic_rule:
+            return ()
+        lhs, rhs, tol = compile_statement(conjecture.statement).expressions
+        if lhs == 0 or rhs == 0:
+            return ()
+        return (_variation(conjecture, self.name, 1 / lhs, 1 / rhs,
+                           tolerance=tol / sp.Abs(lhs * rhs),
+                           guards=(sp.Ne(lhs, 0), sp.Ne(rhs, 0))),)
 
 
-def _derived_experiment(
-    request: ExperimentRequest | None, view: str
-) -> ExperimentRequest | None:
-    if request is None:
-        return None
-    parameters = tuple(
-        (key, value)
-        for key, value in request.parameters
-        if key not in {"tolerance", "symbolic_view"}
-    )
-    return replace(
-        request,
-        parameters=(*parameters, ("symbolic_view", view)),
-        description=(
-            f"{request.description} Evaluate the {view.replace('_', ' ')} form at "
-            "independent precision."
-        ).strip(),
-    )
+@dataclass(frozen=True)
+class AlgebraicTransformation:
+    name: Literal["expand", "factor", "cancel"]
+
+    def apply(self, conjecture: Conjecture) -> Sequence[Conjecture]:
+        if not isinstance(conjecture.statement, (Equation, Approximation)):
+            return ()
+        lhs, rhs, *_ = compile_statement(conjecture.statement).expressions
+        if not (lhs.free_symbols or rhs.free_symbols):
+            return ()
+        operation = {"expand": sp.expand, "factor": sp.factor, "cancel": sp.cancel}[self.name]
+        a, b = operation(lhs), operation(rhs)
+        if (a, b) == (lhs, rhs):
+            return ()
+        return (_variation(conjecture, self.name, a, b),)
 
 
-class LeanNotebook:
-    """Persistent search metadata referring to Lean-native statements."""
+class Notebook:
+    """Persistent search metadata referring to SymPy-native statements."""
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -940,8 +471,8 @@ class LeanNotebook:
     def _load(self) -> dict[str, object]:
         if not self.path.exists():
             return {
-                "schema_version": 2,
-                "language": "lean4",
+                "schema_version": 3,
+                "language": "sympy",
                 "conjectures": [],
                 "assessments": [],
                 "numerical_evidence": [],
@@ -949,19 +480,19 @@ class LeanNotebook:
             }
         with self.path.open(encoding="utf-8") as handle:
             document = json.load(handle)
-        if document.get("schema_version") != 2 or document.get("language") != "lean4":
-            raise ValueError(f"unsupported Lean notebook: {self.path}")
+        if document.get("schema_version") != 3 or document.get("language") != "sympy":
+            raise ValueError(f"unsupported SymPy notebook: {self.path}")
         if not isinstance(document.get("conjectures"), list):
-            raise ValueError(f"invalid Lean notebook: {self.path}")
+            raise ValueError(f"invalid SymPy notebook: {self.path}")
         document.setdefault("assessments", [])
         if not isinstance(document.get("assessments"), list):
-            raise ValueError(f"invalid Lean notebook assessments: {self.path}")
+            raise ValueError(f"invalid SymPy notebook assessments: {self.path}")
         document.setdefault("numerical_evidence", [])
         if not isinstance(document.get("numerical_evidence"), list):
-            raise ValueError(f"invalid Lean notebook numerical evidence: {self.path}")
+            raise ValueError(f"invalid SymPy notebook numerical evidence: {self.path}")
         document.setdefault("research_evidence", [])
         if not isinstance(document.get("research_evidence"), list):
-            raise ValueError(f"invalid Lean notebook research evidence: {self.path}")
+            raise ValueError(f"invalid SymPy notebook research evidence: {self.path}")
         return document
 
     @property
@@ -970,7 +501,7 @@ class LeanNotebook:
         assert isinstance(entries, list)
         return {entry["id"] for entry in entries if isinstance(entry, dict)}
 
-    def add(self, conjecture: LeanConjecture) -> bool:
+    def add(self, conjecture: Conjecture) -> bool:
         if conjecture.identifier in self.identifiers:
             return False
         entries = self._document["conjectures"]
@@ -978,7 +509,7 @@ class LeanNotebook:
         entries.append(conjecture.to_dict())
         return True
 
-    def add_assessment(self, assessment: LeanCandidateAssessment) -> bool:
+    def add_assessment(self, assessment: CandidateAssessment) -> bool:
         """Insert or replace the latest assessment for a conjecture."""
 
         entries = self._document["assessments"]
@@ -1033,44 +564,39 @@ class LeanNotebook:
 
 
 @dataclass(frozen=True)
-class LeanDiscoveryReport:
+class DiscoveryReport:
     generations: int
-    elaborated: tuple[LeanConjecture, ...]
-    invalid: tuple[LeanConjecture, ...]
+    validated: tuple[Conjecture, ...]
+    invalid: tuple[Conjecture, ...]
     archived: int
-    unverified: tuple[LeanConjecture, ...] = ()
     llm_errors: tuple[str, ...] = ()
     llm_warnings: tuple[str, ...] = ()
-    assessments: tuple[LeanCandidateAssessment, ...] = ()
-    selected: tuple[LeanConjecture, ...] = ()
+    assessments: tuple[CandidateAssessment, ...] = ()
+    selected: tuple[Conjecture, ...] = ()
     numerical_evidence: tuple[NumericalEvidence, ...] = ()
-    source_extracted: tuple[LeanConjecture, ...] = ()
-    database_queries: tuple[str, ...] = ()
-    database_hits: tuple[str, ...] = ()
     knowledge_hits: tuple[str, ...] = ()
-    transformation_plans: tuple[LeanTransformationPlan, ...] = ()
-    experiment_pending: tuple[LeanConjecture, ...] = ()
+    transformation_plans: tuple[TransformationPlan, ...] = ()
+    experiment_pending: tuple[Conjecture, ...] = ()
     research_evidence: tuple[ResearchEvidence, ...] = ()
-    symbolic_manipulations: tuple[LeanConjecture, ...] = ()
-    notebook_written: tuple[LeanConjecture, ...] = ()
+    symbolic_manipulations: tuple[Conjecture, ...] = ()
+    notebook_written: tuple[Conjecture, ...] = ()
 
 
-class LeanDiscoveryEngine:
-    """Domain-independent evolutionary loop over Lean-native statements."""
+class DiscoveryEngine:
+    """Domain-independent evolutionary loop over SymPy-native statements."""
 
     def __init__(
         self,
-        notebook_path: str | Path = "notebooks/lean_conjectures.json",
+        notebook_path: str | Path = "notebooks/sympy_conjectures.json",
         *,
-        verifier: LeanVerifier | None = None,
-        transformations: Iterable[LeanTransformation] = (),
+        transformations: Iterable[Transformation] = (),
         symbolic_manipulation_depth: int = 1,
         symbolic_manipulation_limit: int = 32,
         local_search_numerical_budget: int = 512,
         local_search_frontier_limit: int = 32,
-        local_search_lean_limit: int = 16,
+        local_search_symbolic_limit: int = 16,
         local_search_operator_variant_limit: int = 32,
-        llm: LeanLLMProvider | None = None,
+        llm: LLMProvider | None = None,
         llm_goal: str = "Discover non-trivial, general mathematical formulas or equalities.",
         llm_max_candidates: int = 4,
         llm_min_next_candidates: int = 0,
@@ -1079,8 +605,6 @@ class LeanDiscoveryEngine:
         llm_notebook_quality_threshold: float = 0.8,
         llm_max_selected: int | None = None,
         numerical_evaluators: Iterable[NumericalEvaluator] = (),
-        knowledge_database: MathlibDatabase | None = None,
-        llm_database_query_limit: int = 6,
         knowledge_index: KnowledgeIndex | None = None,
         knowledge_context_limit: int = 8,
         require_numerical_support: bool | None = None,
@@ -1090,7 +614,6 @@ class LeanDiscoveryEngine:
         research_explorers: Iterable[ResearchExplorer] = (),
         research_operators: Iterable[ResearchOperator] = (),
         conjecture_patterns: Iterable[object] | None = None,
-        mathlib_seed_declarations: Iterable[str] = (),
         experiment_recorder: ExperimentRecorder | None = None,
         max_experiment_retries: int = 1,
         population_elite_limit: int = 3,
@@ -1110,8 +633,8 @@ class LeanDiscoveryEngine:
             raise ValueError("local search numerical budget must be positive")
         if local_search_frontier_limit < 1:
             raise ValueError("local search frontier limit must be positive")
-        if local_search_lean_limit < 1:
-            raise ValueError("local search Lean limit must be positive")
+        if local_search_symbolic_limit < 1:
+            raise ValueError("local search SymPy limit must be positive")
         if local_search_operator_variant_limit < 1:
             raise ValueError("local search operator variant limit must be positive")
         if not 0.0 <= llm_interestingness_threshold <= 1.0:
@@ -1124,8 +647,6 @@ class LeanDiscoveryEngine:
             )
         if llm_max_selected is not None and llm_max_selected < 1:
             raise ValueError("llm_max_selected must be positive when supplied")
-        if llm_database_query_limit < 1:
-            raise ValueError("llm_database_query_limit must be positive")
         if knowledge_context_limit < 1:
             raise ValueError("knowledge_context_limit must be positive")
         if max_experiment_retries < 0:
@@ -1136,8 +657,7 @@ class LeanDiscoveryEngine:
             raise ValueError("stagnation_generalization_after must be positive")
         if llm is not None and not callable(getattr(llm, "optimize_round", None)):
             raise TypeError("llm provider must implement optimize_round()")
-        self.notebook = LeanNotebook(notebook_path)
-        self.verifier = verifier or LeanVerifier()
+        self.notebook = Notebook(notebook_path)
         self.transformations = tuple(transformations)
         from .local_search import LocalSearchBudget
 
@@ -1146,7 +666,7 @@ class LeanDiscoveryEngine:
             symbolic_candidates=symbolic_manipulation_limit,
             numerical_evaluations=local_search_numerical_budget,
             frontier_size=local_search_frontier_limit,
-            lean_validations=local_search_lean_limit,
+            symbolic_validations=local_search_symbolic_limit,
             operator_variants=local_search_operator_variant_limit,
         )
         self.llm = llm
@@ -1197,10 +717,7 @@ class LeanDiscoveryEngine:
         self.conjecture_pattern_names = frozenset(
             pattern.name for pattern in self.conjecture_patterns
         )
-        self.mathlib_seed_declarations = tuple(mathlib_seed_declarations)
         self.experiment_recorder = experiment_recorder
-        self.knowledge_database = knowledge_database
-        self.llm_database_query_limit = llm_database_query_limit
         self.knowledge_index = knowledge_index
         self.knowledge_context_limit = knowledge_context_limit
         self.max_experiment_retries = max_experiment_retries
@@ -1209,10 +726,10 @@ class LeanDiscoveryEngine:
 
     def discover(
         self,
-        seeds: Iterable[LeanConjecture],
+        seeds: Iterable[Conjecture],
         *,
         generations: int = 1,
-    ) -> LeanDiscoveryReport:
+    ) -> DiscoveryReport:
         if generations < 1:
             raise ValueError("generations must be positive")
 
@@ -1233,74 +750,25 @@ class LeanDiscoveryEngine:
             "enabled" if self.llm is not None else "disabled",
         )
         attempted: set[str] = set()
-        elaborated: list[LeanConjecture] = []
-        invalid: list[LeanConjecture] = []
-        unverified: list[LeanConjecture] = []
+        validated: list[Conjecture] = []
+        invalid: list[Conjecture] = []
         llm_errors: list[str] = []
         llm_warnings: list[str] = []
-        assessments: list[LeanCandidateAssessment] = []
-        selected: list[LeanConjecture] = []
+        assessments: list[CandidateAssessment] = []
+        selected: list[Conjecture] = []
         numerical_evidence: list[NumericalEvidence] = []
-        source_extracted: list[LeanConjecture] = []
-        database_queries: list[str] = []
-        database_hits: list[str] = []
         knowledge_hit_ids: list[str] = []
-        transformation_plans: list[LeanTransformationPlan] = []
-        experiment_pending: list[LeanConjecture] = []
+        transformation_plans: list[TransformationPlan] = []
+        experiment_pending: list[Conjecture] = []
         research_evidence: list[ResearchEvidence] = []
-        symbolic_manipulations: list[LeanConjecture] = []
-        notebook_written: list[LeanConjecture] = []
+        symbolic_manipulations: list[Conjecture] = []
+        notebook_written: list[Conjecture] = []
         archived = 0
         completed_generations = 0
-        scheduled_research_plans: tuple[LeanTransformationPlan, ...] = ()
+        scheduled_research_plans: tuple[TransformationPlan, ...] = ()
 
         knowledge_context: tuple[str, ...] = ()
-        local_mathlib_context: list[str] = []
-        local_mathlib_declarations = []
-        database_candidates: list[LeanConjecture] = []
-        if self.knowledge_database is not None:
-            for name in self.mathlib_seed_declarations:
-                lookup_started = time.perf_counter()
-                LOGGER.info("database lookup started: declaration=%s", name)
-                try:
-                    declaration = self.knowledge_database.lookup(name)
-                except Exception as error:
-                    llm_errors.append(f"database lookup of {name}: {error}")
-                    LOGGER.warning(
-                        "database lookup failed: declaration=%s elapsed=%.2fs error=%s",
-                        name,
-                        time.perf_counter() - lookup_started,
-                        error,
-                    )
-                    continue
-                if declaration is None:
-                    LOGGER.info(
-                        "database lookup completed: declaration=%s hit=false elapsed=%.2fs",
-                        name,
-                        time.perf_counter() - lookup_started,
-                    )
-                    continue
-                LOGGER.info(
-                    "database lookup completed: declaration=%s hit=true elapsed=%.2fs",
-                    name,
-                    time.perf_counter() - lookup_started,
-                )
-                database_queries.append(name)
-                database_hits.append(name)
-                local_mathlib_declarations.append(declaration)
-                local_mathlib_context.append(
-                    f"[mathlib] {declaration.name}: {declaration.signature}"
-                )
-                candidate = _conjecture_from_mathlib_declaration(
-                    declaration.name,
-                    declaration.signature,
-                    imports=self.knowledge_database.imports,
-                )
-                if candidate is not None:
-                    database_candidates.append(candidate)
         if self.knowledge_index is not None:
-            if local_mathlib_declarations:
-                self.knowledge_index.add_mathlib(local_mathlib_declarations)
             query = self.llm_goal + " " + " ".join(
                 json.dumps(item.statement.to_dict(), ensure_ascii=False)
                 for item in initial
@@ -1310,13 +778,8 @@ class LeanDiscoveryEngine:
             )
             knowledge_hit_ids.extend(hit.record.id for hit in hits)
             knowledge_context = tuple(hit.record.context() for hit in hits)
-        knowledge_context = tuple(
-            dict.fromkeys([*local_mathlib_context, *knowledge_context])
-        )
-
-        source_extracted = _deduplicate([*database_candidates, *source_extracted])
-        population = _deduplicate([*initial, *source_extracted])
-        elite_population: list[LeanConjecture] = []
+        population = initial
+        elite_population: list[Conjecture] = []
         experiment_failures: dict[str, Counter[str]] = {}
         latest_evidence: dict[tuple[str, str], NumericalEvidence] = {}
         scalar_stagnation = 0
@@ -1338,9 +801,8 @@ class LeanDiscoveryEngine:
                 len(current),
             )
             completed_generations += 1
-            accepted_this_generation: list[LeanConjecture] = []
-            invalid_this_generation: list[LeanConjecture] = []
-            unverified_this_generation: list[LeanConjecture] = []
+            accepted_this_generation: list[Conjecture] = []
+            invalid_this_generation: list[Conjecture] = []
             # A direction chosen by the previous round becomes this round's local
             # research program. It may expand into many symbolic/numerical trials,
             # but no model is called inside that campaign.
@@ -1348,54 +810,31 @@ class LeanDiscoveryEngine:
             scheduled_research_plans = ()
             for candidate_index, conjecture in enumerate(current, start=1):
                 attempted.add(conjecture.identifier)
-                verification_started = time.perf_counter()
+                validation_started = time.perf_counter()
                 LOGGER.info(
-                    "round %d Lean verification started: candidate=%d/%d id=%s name=%s",
+                    "round %d SymPy validation started: candidate=%d/%d id=%s name=%s",
                     generation + 1,
                     candidate_index,
                     len(current),
                     conjecture.identifier,
                     conjecture.statement.name,
                 )
-                try:
-                    result = self.verifier.verify(
-                        conjecture.render_verification_declaration(),
-                        imports=conjecture.statement.imports,
-                    )
-                except (LeanTimeoutError, LeanConfigurationError) as error:
-                    unchecked = conjecture.with_verification_error(str(error))
-                    unverified.append(unchecked)
-                    unverified_this_generation.append(unchecked)
-                    if self.experiment_recorder is not None:
-                        self.experiment_recorder.append_event(
-                            "lean_verification",
-                            {"candidate": unchecked.to_dict()},
-                            generation=generation + 1,
-                        )
-                    LOGGER.warning(
-                        "round %d Lean verification unavailable: id=%s elapsed=%.2fs error=%s",
-                        generation + 1,
-                        conjecture.identifier,
-                        time.perf_counter() - verification_started,
-                        error,
-                    )
-                    continue
-                checked = conjecture.with_result(result)
+                checked = conjecture.validate()
                 if self.experiment_recorder is not None:
                     self.experiment_recorder.append_event(
-                        "lean_verification",
+                        "sympy_validation",
                         {"candidate": checked.to_dict()},
                         generation=generation + 1,
                     )
                 LOGGER.info(
-                    "round %d Lean verification completed: id=%s status=%s elapsed=%.2fs",
+                    "round %d SymPy validation completed: id=%s status=%s elapsed=%.2fs",
                     generation + 1,
                     conjecture.identifier,
                     checked.status,
-                    time.perf_counter() - verification_started,
+                    time.perf_counter() - validation_started,
                 )
-                if checked.status == "elaborated":
-                    elaborated.append(checked)
+                if checked.status == "validated":
+                    validated.append(checked)
                     accepted_this_generation.append(checked)
                 else:
                     invalid.append(checked)
@@ -1403,7 +842,7 @@ class LeanDiscoveryEngine:
 
             evidence_this_generation: list[NumericalEvidence] = []
             if self.numerical_evaluators and accepted_this_generation:
-                from .lean_experiments import NumericalEvidence
+                from .experiments import NumericalEvidence
 
                 for conjecture in accepted_this_generation:
                     for evaluator in self.numerical_evaluators:
@@ -1445,9 +884,7 @@ class LeanDiscoveryEngine:
                         )
                 numerical_evidence.extend(evidence_this_generation)
 
-            # Run the model-directed symbolic--numerical inner loop. Raw variants
-            # are tested before Lean; only a small, transformation-diverse frontier
-            # crosses the expensive formal-validation boundary.
+            # Test local variants and keep a diverse subset for the round report.
             preliminary_falsified_ids = {
                 item.conjecture_id
                 for item in evidence_this_generation
@@ -1497,7 +934,7 @@ class LeanDiscoveryEngine:
                         generation=generation + 1,
                     )
             LOGGER.info(
-                "round %d local search campaign screened: generated=%d layers=%s evaluator_calls=%d samples=%d Lean_frontier=%d elapsed=%.2fs",
+                "round %d local search campaign screened: generated=%d layers=%s evaluator_calls=%d samples=%d SymPy_frontier=%d elapsed=%.2fs",
                 generation + 1,
                 len(local_manipulations),
                 campaign_result.layer_sizes,
@@ -1510,62 +947,39 @@ class LeanDiscoveryEngine:
                 time.perf_counter() - manipulation_started,
             )
 
-            accepted_manipulations: list[LeanConjecture] = []
+            accepted_manipulations: list[Conjecture] = []
             for candidate_index, conjecture in enumerate(manipulation_frontier, start=1):
-                verification_started = time.perf_counter()
+                validation_started = time.perf_counter()
                 LOGGER.info(
-                    "round %d manipulation verification started: candidate=%d/%d id=%s operation=%s",
+                    "round %d manipulation validation started: candidate=%d/%d id=%s operation=%s",
                     generation + 1,
                     candidate_index,
                     len(manipulation_frontier),
                     conjecture.identifier,
                     conjecture.transformation,
                 )
-                try:
-                    result = self.verifier.verify(
-                        conjecture.render_verification_declaration(),
-                        imports=conjecture.statement.imports,
-                    )
-                except (LeanTimeoutError, LeanConfigurationError) as error:
-                    unchecked = conjecture.with_verification_error(str(error))
-                    unverified.append(unchecked)
-                    unverified_this_generation.append(unchecked)
-                    if self.experiment_recorder is not None:
-                        self.experiment_recorder.append_event(
-                            "manipulation_lean_verification",
-                            {"candidate": unchecked.to_dict()},
-                            generation=generation + 1,
-                        )
-                    LOGGER.warning(
-                        "round %d manipulation verification unavailable: id=%s elapsed=%.2fs error=%s",
-                        generation + 1,
-                        conjecture.identifier,
-                        time.perf_counter() - verification_started,
-                        error,
-                    )
-                    continue
-                checked = conjecture.with_result(result)
+                checked = conjecture.validate()
                 if self.experiment_recorder is not None:
                     self.experiment_recorder.append_event(
-                        "manipulation_lean_verification",
+                        "manipulation_sympy_validation",
                         {"candidate": checked.to_dict()},
                         generation=generation + 1,
                     )
                 LOGGER.info(
-                    "round %d manipulation verification completed: id=%s status=%s elapsed=%.2fs",
+                    "round %d manipulation validation completed: id=%s status=%s elapsed=%.2fs",
                     generation + 1,
                     conjecture.identifier,
                     checked.status,
-                    time.perf_counter() - verification_started,
+                    time.perf_counter() - validation_started,
                 )
-                if checked.status == "elaborated":
-                    elaborated.append(checked)
+                if checked.status == "validated":
+                    validated.append(checked)
                     accepted_manipulations.append(checked)
                 else:
                     invalid.append(checked)
                     invalid_this_generation.append(checked)
 
-            # Proof-preserving manipulations are evidence about the primary
+            # Symbolic manipulations are evidence about the primary
             # conjectures, not independent discoveries.  Keeping them out of the
             # population prevents safe residual/reciprocal rewrites from crowding
             # out risky, falsifiable hypotheses invented from conjecture patterns.
@@ -1615,7 +1029,7 @@ class LeanDiscoveryEngine:
             # A sweep is a local Cartesian expansion and never spends model calls.
             from .local_search import campaign_evidence, expand_plan_sweeps
 
-            expanded_operator_plans: list[LeanTransformationPlan] = []
+            expanded_operator_plans: list[TransformationPlan] = []
             remaining_operator_variants = campaign_result.budget.operator_variants
             for plan in plans_to_execute:
                 if remaining_operator_variants <= 0:
@@ -1684,7 +1098,7 @@ class LeanDiscoveryEngine:
             campaign_summary = campaign_evidence(
                 campaign_result,
                 generation=generation,
-                elaborated=accepted_manipulations,
+                validated=accepted_manipulations,
                 invalid=tuple(
                     item
                     for item in invalid_this_generation
@@ -1717,9 +1131,6 @@ class LeanDiscoveryEngine:
                 for item in evidence_this_generation
                 if item.status == "tested"
             }
-            # A theorem imported from mathlib has already crossed a stronger trust
-            # boundary than finite testing. It enters the filter as known mathematics
-            # and remains eligible for evolution without a redundant experiment.
             numerically_supported_ids.update(
                 item.identifier
                 for item in accepted_this_generation
@@ -1786,17 +1197,15 @@ class LeanDiscoveryEngine:
             )
             round_directive = None
             llm_completion_this_generation: dict[str, object] | None = None
-            database_candidates_next: list[LeanConjecture] = []
             if self.llm is not None and (decision_candidates or current_invalid):
-                from .lean_llm import LeanLLMContext
+                from .director import LLMContext
 
-                round_context = LeanLLMContext(
+                round_context = LLMContext(
                     generation=generation,
                     selected=tuple(decision_candidates),
                     goal=self.llm_goal,
                     max_candidates=self.llm_max_candidates,
                     minimum_next_candidates=self.llm_min_next_candidates,
-                    database_query_limit=self.llm_database_query_limit,
                     interestingness_threshold=self.llm_interestingness_threshold,
                     notebook_quality_threshold=self.llm_notebook_quality_threshold,
                     numerical_evidence=decision_evidence,
@@ -1822,7 +1231,7 @@ class LeanDiscoveryEngine:
                     local_search_budget=tuple(
                         self.local_search_budget.to_dict().items()
                     ),
-                    mathlib_context=knowledge_context,
+                    knowledge_context=knowledge_context,
                     known_scope_saturated=(
                         self._known_scope_saturated(generation)
                         or scalar_stagnation
@@ -1850,12 +1259,11 @@ class LeanDiscoveryEngine:
                         self.llm, previous=previous_completion
                     )
                     LOGGER.info(
-                        "round %d LLM optimization completed: assessments=%d plans=%d next_candidates=%d database_queries=%d elapsed=%.2fs",
+                        "round %d LLM optimization completed: assessments=%d plans=%d next_candidates=%d elapsed=%.2fs",
                         generation + 1,
                         len(round_directive.assessments),
                         len(round_directive.plans),
                         len(round_directive.next_candidates),
-                        len(round_directive.database_queries),
                         time.perf_counter() - llm_started,
                     )
                     for warning in round_directive.warnings:
@@ -1881,58 +1289,6 @@ class LeanDiscoveryEngine:
                         )
                     transformation_plans.extend(round_directive.plans)
                     scheduled_research_plans = round_directive.plans
-                    for name in round_directive.database_queries:
-                        if name in database_queries:
-                            continue
-                        database_queries.append(name)
-                        if self.knowledge_database is None:
-                            llm_errors.append(
-                                f"database lookup of {name}: no database configured"
-                            )
-                            continue
-                        try:
-                            lookup_started = time.perf_counter()
-                            LOGGER.info(
-                                "round %d database lookup started: declaration=%s",
-                                generation + 1,
-                                name,
-                            )
-                            declaration = self.knowledge_database.lookup(name)
-                        except Exception as error:
-                            llm_errors.append(f"database lookup of {name}: {error}")
-                            LOGGER.warning(
-                                "round %d database lookup failed: declaration=%s error=%s",
-                                generation + 1,
-                                name,
-                                error,
-                            )
-                            continue
-                        LOGGER.info(
-                            "round %d database lookup completed: declaration=%s hit=%s elapsed=%.2fs",
-                            generation + 1,
-                            name,
-                            declaration is not None,
-                            time.perf_counter() - lookup_started,
-                        )
-                        if declaration is None:
-                            continue
-                        database_hits.append(name)
-                        context_item = (
-                            f"[mathlib] {declaration.name}: {declaration.signature}"
-                        )
-                        knowledge_context = tuple(
-                            dict.fromkeys([*knowledge_context, context_item])
-                        )
-                        if self.knowledge_index is not None:
-                            self.knowledge_index.add_mathlib((declaration,))
-                        candidate = _conjecture_from_mathlib_declaration(
-                            declaration.name,
-                            declaration.signature,
-                            imports=self.knowledge_database.imports,
-                        )
-                        if candidate is not None:
-                            database_candidates_next.append(candidate)
-                            source_extracted.append(candidate)
                 except Exception as error:
                     llm_completion_this_generation = _llm_completion_record(
                         self.llm, previous=previous_completion
@@ -1963,7 +1319,7 @@ class LeanDiscoveryEngine:
                 if item.identifier not in decision_falsified_ids
                 and item.identifier not in decision_pending_ids
             ]
-            generation_assessments: tuple[LeanCandidateAssessment, ...] = ()
+            generation_assessments: tuple[CandidateAssessment, ...] = ()
             if (
                 round_directive is not None
                 and self.llm_selection
@@ -2074,14 +1430,11 @@ class LeanDiscoveryEngine:
                     {
                         "status": "completed",
                         "input_population": [item.to_dict() for item in current],
-                        "elaborated": [
+                        "validated": [
                             item.to_dict() for item in accepted_this_generation
                         ],
                         "invalid": [
                             item.to_dict() for item in invalid_this_generation
-                        ],
-                        "unverified": [
-                            item.to_dict() for item in unverified_this_generation
                         ],
                         "numerical_evidence": [
                             item.to_dict() for item in evidence_this_generation
@@ -2115,7 +1468,7 @@ class LeanDiscoveryEngine:
 
             if generation + 1 >= generations:
                 LOGGER.info(
-                    "round %d/%d completed: elaborated=%d invalid=%d evidence=%d selected=%d next_population=not_requested elapsed=%.2fs",
+                    "round %d/%d completed: validated=%d invalid=%d evidence=%d selected=%d next_population=not_requested elapsed=%.2fs",
                     generation + 1,
                     generations,
                     len(accepted_this_generation),
@@ -2125,8 +1478,7 @@ class LeanDiscoveryEngine:
                     time.perf_counter() - generation_started,
                 )
                 continue
-            variations: list[LeanConjecture] = [
-                *database_candidates_next,
+            variations: list[Conjecture] = [
                 *elite_population,
             ]
             if self.llm is not None:
@@ -2192,7 +1544,7 @@ class LeanDiscoveryEngine:
                 : self.population_elite_limit + self.llm_max_candidates
             ]
             LOGGER.info(
-                "round %d/%d completed: elaborated=%d invalid=%d evidence=%d selected=%d next_population=%d elapsed=%.2fs",
+                "round %d/%d completed: validated=%d invalid=%d evidence=%d selected=%d next_population=%d elapsed=%.2fs",
                 generation + 1,
                 generations,
                 len(accepted_this_generation),
@@ -2207,30 +1559,25 @@ class LeanDiscoveryEngine:
         if not notebook_written:
             LOGGER.info("notebook unchanged: no candidate passed the archival gate")
         LOGGER.info(
-            "discovery completed: rounds=%d elaborated=%d invalid=%d unverified=%d selected=%d llm_errors=%d llm_warnings=%d elapsed=%.2fs",
+            "discovery completed: rounds=%d validated=%d invalid=%d selected=%d llm_errors=%d llm_warnings=%d elapsed=%.2fs",
             completed_generations,
-            len(elaborated),
+            len(validated),
             len(invalid),
-            len(unverified),
             len(_deduplicate(selected)),
             len(llm_errors),
             len(llm_warnings),
             time.perf_counter() - run_started,
         )
-        return LeanDiscoveryReport(
+        return DiscoveryReport(
             generations=completed_generations,
-            elaborated=tuple(elaborated),
+            validated=tuple(validated),
             invalid=tuple(invalid),
             archived=archived,
-            unverified=tuple(unverified),
             llm_errors=tuple(llm_errors),
             llm_warnings=tuple(llm_warnings),
             assessments=tuple(assessments),
             selected=tuple(_deduplicate(selected)),
             numerical_evidence=tuple(numerical_evidence),
-            source_extracted=tuple(_deduplicate(source_extracted)),
-            database_queries=tuple(database_queries),
-            database_hits=tuple(database_hits),
             knowledge_hits=tuple(knowledge_hit_ids),
             transformation_plans=tuple(transformation_plans),
             experiment_pending=tuple(_deduplicate(experiment_pending)),
@@ -2257,7 +1604,6 @@ def _round_directive_to_dict(directive: object) -> dict[str, object]:
         "next_candidates": [
             item.to_dict() for item in getattr(directive, "next_candidates", ())
         ],
-        "database_queries": list(getattr(directive, "database_queries", ())),
         "warnings": list(getattr(directive, "warnings", ())),
     }
 
@@ -2298,12 +1644,12 @@ def _llm_completion_record(
 
 
 def _apply_assessment_selection(
-    candidates: Sequence[LeanConjecture],
-    assessments: Sequence[LeanCandidateAssessment],
+    candidates: Sequence[Conjecture],
+    assessments: Sequence[CandidateAssessment],
     *,
     blocked_ids: set[str],
     max_selected: int | None,
-) -> tuple[tuple[LeanCandidateAssessment, ...], list[LeanConjecture]]:
+) -> tuple[tuple[CandidateAssessment, ...], list[Conjecture]]:
     assessed_ids = {
         assessment.conjecture_id for assessment in assessments if assessment.selected
     }
@@ -2336,103 +1682,15 @@ def _apply_assessment_selection(
     return normalized, selected
 
 
-def _deduplicate(conjectures: Iterable[LeanConjecture]) -> list[LeanConjecture]:
-    unique: dict[str, LeanConjecture] = {}
+def _deduplicate(conjectures: Iterable[Conjecture]) -> list[Conjecture]:
+    unique: dict[str, Conjecture] = {}
     for conjecture in conjectures:
         unique.setdefault(conjecture.identifier, conjecture)
     return list(unique.values())
 
 
-def _conjecture_from_mathlib_declaration(
-    name: str, signature: str, *, imports: tuple[str, ...]
-) -> LeanConjecture | None:
-    """Convert a `#check` theorem signature into a known Lean proposition.
-
-    Non-theorem declarations may also be syntactically converted, but Lean elaboration
-    rejects them because their right-hand side is a type rather than a `Prop`.
-    """
-
-    marker = signature.find(name)
-    if marker < 0:
-        return None
-    remainder = signature[marker + len(name) :].strip()
-    colon = _top_level_colon(remainder)
-    if colon < 0:
-        return None
-    parameters = remainder[:colon].strip()
-    conclusion = remainder[colon + 1 :].strip()
-    if not conclusion:
-        return None
-    proposition = f"∀ {parameters}, {conclusion}" if parameters else conclusion
-    statement_name = "database_" + re.sub(r"[^A-Za-z0-9_']", "_", name)
-    return LeanConjecture(
-        statement=LeanProposition(
-            statement_name,
-            proposition,
-            imports=imports,
-            namespace="Llamanujan.Database",
-        ),
-        transformation="database-extraction",
-        source_kind="database",
-        knowledge_status="known",
-    )
-
-
-def _top_level_colon(value: str) -> int:
-    pairs = {")": "(", "]": "[", "}": "{"}
-    stack: list[str] = []
-    for index, character in enumerate(value):
-        if character in "([{":
-            stack.append(character)
-        elif character in pairs:
-            if stack and stack[-1] == pairs[character]:
-                stack.pop()
-        elif character == ":" and not stack:
-            return index
-    return -1
-
-
-def _semantic_statement_payload(statement: LeanStatement) -> dict[str, object]:
+def _semantic_statement_payload(statement: Statement) -> dict[str, object]:
     payload = statement.to_dict()
     # Declaration names are storage handles, not part of the proposition's meaning.
     payload.pop("name", None)
     return payload
-
-
-def _render_definition(
-    namespace: str,
-    name: str,
-    binders: tuple[LeanBinder, ...],
-    proposition: str,
-) -> str:
-    binder_text = " ".join(binder.render() for binder in binders)
-    body = f"∀ {binder_text}, {proposition}" if binder_text else proposition
-    return (
-        f"namespace {namespace}\n\n"
-        f"def {name} : Prop :=\n"
-        f"  {body}\n\n"
-        f"end {namespace}\n"
-    )
-
-
-def _validate_statement_header(
-    name: str, proposition: str, imports: tuple[str, ...], namespace: str
-) -> None:
-    _validate_identifier(name, "statement")
-    _validate_qualified_name(namespace, "namespace")
-    if not proposition.strip():
-        raise ValueError("proposition must not be empty")
-    if not imports:
-        raise ValueError("at least one Lean import is required")
-    for module in imports:
-        _validate_qualified_name(module, "import")
-
-
-def _validate_identifier(name: str, kind: str) -> None:
-    if _LEAN_IDENTIFIER.fullmatch(name) is None:
-        raise ValueError(f"invalid Lean {kind} name: {name!r}")
-
-
-def _validate_qualified_name(name: str, kind: str) -> None:
-    if _LEAN_QUALIFIED_NAME.fullmatch(name) is None:
-        raise ValueError(f"invalid Lean {kind} name: {name!r}")

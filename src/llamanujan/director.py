@@ -6,38 +6,38 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from .lean_discovery import (
-    LeanBinder,
-    LeanApproximation,
-    LeanCandidateAssessment,
-    LeanConjecture,
-    LeanCorrelation,
-    LeanEquation,
+from .discovery import (
+    Binder,
+    Approximation,
+    CandidateAssessment,
+    Conjecture,
+    Correlation,
+    Equation,
     ExperimentRequest,
-    LeanProposition,
-    LeanStatement,
-    LeanTransformationPlan,
+    Proposition,
+    Statement,
+    TransformationPlan,
 )
-from .lean_experiments import NumericalEvidence
+from .experiments import NumericalEvidence
 from .llm import OpenAICompatibleClient
 from .research_evidence import ResearchEvidence
+from .symbolic import DOMAINS
 
 
 class LLMResponseError(RuntimeError):
-    """Raised when a model response does not follow the Lean candidate schema."""
+    """Raised when a model response does not follow the SymPy candidate schema."""
 
 
 @dataclass(frozen=True)
-class LeanLLMContext:
-    """Bounded formal context supplied to a model for one search generation."""
+class LLMContext:
+    """Bounded symbolic context supplied to a model for one search generation."""
 
     generation: int
-    selected: tuple[LeanConjecture, ...]
+    selected: tuple[Conjecture, ...]
     goal: str = "Discover non-trivial, general mathematical formulas or equalities."
     max_candidates: int = 4
     minimum_next_candidates: int = 0
-    database_query_limit: int = 6
-    mathlib_context: tuple[str, ...] = ()
+    knowledge_context: tuple[str, ...] = ()
     interestingness_threshold: float = 0.6
     notebook_quality_threshold: float = 0.8
     numerical_evidence: tuple[NumericalEvidence, ...] = ()
@@ -60,8 +60,6 @@ class LeanLLMContext:
             raise ValueError(
                 "minimum_next_candidates must be between zero and max_candidates"
             )
-        if self.database_query_limit < 1:
-            raise ValueError("database_query_limit must be positive")
         if not 0.0 <= self.interestingness_threshold <= 1.0:
             raise ValueError("interestingness_threshold must be between 0 and 1")
         if not 0.0 <= self.notebook_quality_threshold <= 1.0:
@@ -69,49 +67,43 @@ class LeanLLMContext:
 
 
 @dataclass(frozen=True)
-class LeanRoundDirective:
+class RoundDirective:
     """The single LLM decision emitted after one locally executed generation."""
 
-    assessments: tuple[LeanCandidateAssessment, ...] = ()
-    plans: tuple[LeanTransformationPlan, ...] = ()
-    next_candidates: tuple[LeanConjecture, ...] = ()
-    database_queries: tuple[str, ...] = ()
+    assessments: tuple[CandidateAssessment, ...] = ()
+    plans: tuple[TransformationPlan, ...] = ()
+    next_candidates: tuple[Conjecture, ...] = ()
     warnings: tuple[str, ...] = ()
 
 
-class LeanLLMProvider(Protocol):
+class LLMProvider(Protocol):
     """One-call-per-round proposal boundary used by the discovery engine."""
 
     def optimize_round(
         self,
-        candidates: Sequence[LeanConjecture],
-        context: LeanLLMContext,
+        candidates: Sequence[Conjecture],
+        context: LLMContext,
         *,
-        invalid: Sequence[LeanConjecture] = (),
-    ) -> LeanRoundDirective:
+        invalid: Sequence[Conjecture] = (),
+    ) -> RoundDirective:
         ...
 
-class OpenAICompatibleLeanLLM:
-    """Generate Lean-native proposals; Lean remains the authority on validity."""
+class OpenAICompatibleLLM:
+    """Generate symbolic proposals for local validation."""
 
     def __init__(
         self,
         client: OpenAICompatibleClient | None = None,
-        *,
-        imports: Sequence[str] = ("LlamanujanFormal",),
-        namespace: str = "Llamanujan.Generated",
     ) -> None:
         self.client = client or OpenAICompatibleClient()
-        self.imports = tuple(imports)
-        self.namespace = namespace
 
     def optimize_round(
         self,
-        candidates: Sequence[LeanConjecture],
-        context: LeanLLMContext,
+        candidates: Sequence[Conjecture],
+        context: LLMContext,
         *,
-        invalid: Sequence[LeanConjecture] = (),
-    ) -> LeanRoundDirective:
+        invalid: Sequence[Conjecture] = (),
+    ) -> RoundDirective:
         """Make one batched research decision; all atomic operations stay local."""
 
         required_strategies: dict[str, str | None] = {}
@@ -141,7 +133,7 @@ class OpenAICompatibleLeanLLM:
                     "generation": candidate.generation,
                     "parents": list(candidate.parent_ids),
                     "transformation": candidate.transformation,
-                    "lean_status": candidate.status,
+                    "sympy_status": candidate.status,
                     "source_kind": candidate.source_kind,
                     "knowledge_status": candidate.knowledge_status,
                     "numerical_evidence": [
@@ -180,7 +172,7 @@ class OpenAICompatibleLeanLLM:
                             "notebook_quality_threshold": (
                                 context.notebook_quality_threshold
                             ),
-                            "knowledge_context": list(context.mathlib_context),
+                            "knowledge_context": list(context.knowledge_context),
                             "research_evidence": [
                                 _compact_research_evidence(item)
                                 for item in context.research_evidence
@@ -204,7 +196,6 @@ class OpenAICompatibleLeanLLM:
                             "invalid_candidates": invalid_payload,
                             "maximum_next_candidates": context.max_candidates,
                             "minimum_next_candidates": context.minimum_next_candidates,
-                            "maximum_database_queries": context.database_query_limit,
                         },
                         ensure_ascii=False,
                     ),
@@ -223,7 +214,7 @@ class OpenAICompatibleLeanLLM:
         plans_value = payload.get("plans", [])
         if not isinstance(plans_value, list):
             raise LLMResponseError("round plans must be an array")
-        plans: list[LeanTransformationPlan] = []
+        plans: list[TransformationPlan] = []
         candidate_ids = {item.identifier for item in candidates}
         invalid_ids = {item.identifier for item in invalid}
         evidence_ids = {item.id for item in context.research_evidence}
@@ -263,8 +254,6 @@ class OpenAICompatibleLeanLLM:
         next_candidates = _parse_round_candidates(
             next_value,
             plans=tuple(plans),
-            imports=self.imports,
-            namespace=self.namespace,
             generation=context.generation + 1,
             limit=context.max_candidates,
             minimum=context.minimum_next_candidates,
@@ -274,15 +263,10 @@ class OpenAICompatibleLeanLLM:
                 context.conjecture_pattern_names
             ),
         )
-        database_queries = _parse_declaration_names(
-            json.dumps(payload.get("database_queries", []), ensure_ascii=False),
-            limit=context.database_query_limit,
-        )
-        return LeanRoundDirective(
+        return RoundDirective(
             assessments,
             tuple(plans),
             next_candidates,
-            database_queries,
             tuple(warnings),
         )
 
@@ -310,9 +294,9 @@ def _compact_research_evidence(evidence: ResearchEvidence) -> dict[str, object]:
         "payload_truncated": True,
     }
 
-_ROUND_OPTIMIZER_PROMPT = """You are the Research Director for one complete optimization
+_ROUND_OPTIMIZER_PROMPT = r"""You are the Research Director for one complete optimization
 round of a domain-independent mathematical discovery system. Local code has already performed
-Lean elaboration, numerical experiments, counterexample search, complexity measurement, and
+SymPy validation, numerical experiments, counterexample search, complexity measurement, and
 deduplication. Make exactly one batched decision for the round. Do not simulate those atomic
 operations and do not request another model call.
 
@@ -323,7 +307,7 @@ plan.parameters.conjecture_pattern. Every corresponding next candidate MUST expl
 novelty_mechanism, which mathematical content is new and state a concrete
 falsification_condition. It is acceptable and desirable for exploratory conjectures to be false:
 they must be plausible, informative, and cheaply falsifiable, not consequences guaranteed by
-the parent. Lean elaboration will check only that they are meaningful statements.
+the parent. SymPy validation will check only that they are meaningful statements.
 
 Explore the population as a portfolio. Unless a required numerical repair prevents it, use at
 least three different conjecture patterns among the next candidates, including (i) one
@@ -352,13 +336,13 @@ functions. Do not request every transform indiscriminately. Local code should pe
 parameter and template expansion within the selected families.
 
 Each plan is a Research Program for the next round, not a request for one atomic operation.
-symbolic_manipulation_capabilities lists the local proof-carrying transformations that can be
+symbolic_manipulation_capabilities lists the local symbolic transformations that can be
 selected with plan.parameters.symbolic_operators (a comma-separated list or JSON string array).
 The local executor repeatedly performs symbolic expansion, numerical falsification, diverse
-frontier selection, and another expansion without further model calls. It sends only the
-surviving frontier to Lean. You may lower, but never exceed, maximum_local_search_budget by
+frontier selection, and another expansion without further model calls. Only the surviving
+frontier is retained for the round report. You may lower, but never exceed, maximum_local_search_budget by
 supplying campaign_symbolic_depth, campaign_symbolic_candidates,
-campaign_numerical_evaluations, campaign_frontier_size, campaign_lean_validations, and
+campaign_numerical_evaluations, campaign_frontier_size, campaign_symbolic_validations, and
 campaign_operator_variants. For structural operators, parameters named sweep.<name> may contain
 a JSON string array of values; local code expands their Cartesian product within the operator
 variant budget. Choose motivated ranges rather than enumerating individual cases yourself.
@@ -374,11 +358,11 @@ population. Plans and next_candidates may use such an evidence ID as conjecture_
 source_conjecture_id; assessments must still cover only supplied candidates.
 
 Apply these rules in order for each candidate:
-1. A candidate with knowledge_status=known is an already verified database theorem. Give it low
+1. A candidate with knowledge_status=known was marked as known by the caller. Give it low
    novelty as an endpoint but use it as a calibration anchor: plan a generalization across an
    explicit theory boundary and derive a testable successor.
 2. Without tested or falsified numerical evidence, one numerical_test repair is allowed. Preserve
-   the formal claim and describe the desired check; local code chooses the compatible evaluator.
+   the symbolic claim and choose its compatible experiment kind.
    Never repair a claim by alternating experiment kinds. If an error or unsupported capability
    persists, change the mathematical representation or move to generalization/specialization.
 3. When nearby changes remain in known theorem closure, plan generalization across an explicit
@@ -388,22 +372,20 @@ Apply these rules in order for each candidate:
 4. When complexity no longer yields a concise invariant, plan specialization to isolate a minimal
    informative case.
 Otherwise maximize expected information gain. Domain guidance is task-local only. Known examples
-are calibration, not novelty. Lean elaboration establishes typing, not truth. A declaration not
-already present in knowledge_context may only be requested through database_queries; do not use
-it as evidence or Lean source until local lookup confirms it in a later round. Invalid candidates
+are calibration, not novelty. Expression parsing checks syntax, not truth. Invalid candidates
 may be repaired in next_candidates using their diagnostics. Every substantive new hypothesis
 must have a concrete falsifiable experiment in a plan.
 When scalar approximations cease producing information, diversify the mathematical_form into
 sequence, series, recurrence, generating_function, or differential_equation. Use an equation or
-proposition containing the corresponding Lean expression; mathematical_form is metadata, not a
-substitute for the formal statement.
+proposition containing the corresponding SymPy expression; mathematical_form is metadata, not a
+substitute for the symbolic statement.
 
 Assess four independent Notebook dimensions in quality_scores: correctness from the available
-formal and numerical evidence; novelty relative to the database, Notebook, and supplied research
+symbolic and numerical evidence; novelty relative to the supplied research
 context; simplicity of the statement or invariant; and mathematical value. Do not compensate for
 a weak dimension with a strong one. Permanent admission requires every dimension to reach the
 supplied notebook_quality_threshold. A candidate may still be useful for continued evolution
-when it fails this gate. Known database theorems, calibration examples, untested claims, and
+when it fails this gate. Known results, calibration examples, untested claims, and
 complicated formulas without a clear invariant are not Notebook-worthy.
 
 Structural preservation is mandatory but domain-independent. Do not erase the distinctive
@@ -418,22 +400,28 @@ them as next_candidates unless they are an indispensable lemma inside a broader 
 preserving Research Program. Prefer a falsifiable family that retains the source's distinctive
 mathematical structure.
 
+Use the supported SymPy expression subset for statement fields. Declare each variable with
+type natural, integer, rational, real, or boolean. Use Python arithmetic (+ - * / // % **),
+exact integers or fractions, pi, E, exp, sqrt, log, Abs, sin, cos, tan, floor, ceiling,
+factorial, binomial, fibonacci and Mod. / is exact division, // is floor division.
+Predicates use ==, !=, <, <=, >, >=, Eq, Ne, And, Or, Not and Implies. No imports,
+attribute access, assignments, arbitrary functions or executable code. Keep all domain
+conditions in assumptions. Use experiment kind exact_finite for equations and propositions,
+real_approximation for approximations. Supply noninteger samples as strings, e.g. "1/3".
+The structural search operators have their own separate input schemas.
+
 For an approximate identity, use kind=approximation with separate lhs, rhs, and tolerance.
 The top-level tolerance is mandatory even when experiment.parameters also contains tolerance.
-The experiment parameters must describe exactly those same expressions: do not add an operation
-unless the formal claim contains it, and do not change constants, powers, parameters, or tolerance
-between the claim and experiment. A tighter bound must be represented as an explicit evolved
-formal hypothesis rather than an accidental experiment-only transcription.
+Use experiment parameters only for precision and samples. A tighter bound requires a new claim.
 Open approximations (binders present) are executable: put experiment.parameters.samples as a JSON
 array of objects mapping each binder name to a value, e.g. [{"n":"43","m":"960"}]. If samples are
 omitted, local code uses equality witnesses in assumptions when they assign every binder, otherwise
-a small default ℕ/ℤ grid. ℝ binders require explicit samples.
+a small default natural/integer grid. real binders require explicit samples.
 Omit unused optional plan parameters; do not encode absence as an empty string. Binders use
-objects of the form {"name":"n","type":"ℕ"}, one object per bound variable.
+objects of the form {"name":"n","type":"natural"}, one object per bound variable.
 
 Return exactly one JSON object:
 {
-  "database_queries": ["Exact.FullyQualified.MathlibDeclaration"],
   "assessments": [
     {"id":"supplied candidate ID","interestingness_score":0.7,
      "quality_scores":{"correctness":0.9,"novelty":0.6,
@@ -454,7 +442,7 @@ Return exactly one JSON object:
                    "campaign_symbolic_candidates":"128",
                    "campaign_numerical_evaluations":"512",
                    "campaign_frontier_size":"32",
-                   "campaign_lean_validations":"16",
+                   "campaign_symbolic_validations":"16",
                    "campaign_operator_variants":"32",
                    "sweep.some_operator_parameter":"[\"value-a\",\"value-b\"]",
                    "other":"operator inputs"},
@@ -464,7 +452,7 @@ Return exactly one JSON object:
     {"source_conjecture_id":"supplied candidate ID","plan_operation":"structural_lift",
      "kind":"equation","mathematical_form":"recurrence",
      "name":"valid_identifier","binders":[],"assumptions":[],
-     "lhs":"Lean term","rhs":"Lean term",
+     "lhs":"SymPy term","rhs":"SymPy term",
      "novelty_mechanism":"what changes in mathematical content",
      "falsification_condition":"a precise observation that refutes the claim",
      "experiment":{"kind":"locally supported experiment kind","parameters":{},
@@ -479,15 +467,12 @@ strategy must be transformation, generalization, specialization, or numerical_te
 supplied required_strategy. Every next candidate must name the source_conjecture_id and
 plan_operation of one plan and include a locally executable experiment. For a numerical_test
 plan, conjecture_pattern and the two candidate explanations may be omitted; reproduce the
-source's formal claim exactly (apart from its name/import metadata) and fix
-or strengthen only the experiment. For all other plans, produce a substantive evolved formal
+source's symbolic claim exactly (apart from its name) and fix
+or strengthen only the experiment. For all other plans, produce a substantive evolved symbolic
 claim. Never return an empty next_candidates array: return at least minimum_next_candidates and
 at most maximum_next_candidates items. If evidence is inconclusive, formulate the most useful
 falsifiable successor instead of stopping the population.
-database_queries may contain at most maximum_database_queries exact fully qualified declarations
-that are directly motivated by the current statements. It is a request to the local database,
-not evidence that a declaration exists; return an empty array rather than guessing names.
-database_queries may be empty. Do not return markdown or prose outside the JSON object."""
+Do not return markdown or prose outside the JSON object."""
 
 
 def _round_directive_response_format() -> dict[str, object]:
@@ -502,7 +487,7 @@ def _round_directive_response_format() -> dict[str, object]:
     score = {"type": "number", "minimum": 0, "maximum": 1}
     binder = {
         "type": "object",
-        "properties": {"name": text, "type": text},
+        "properties": {"name": text, "type": {"enum": list(DOMAINS)}},
         "required": ["name", "type"],
         "additionalProperties": False,
     }
@@ -563,7 +548,6 @@ def _round_directive_response_format() -> dict[str, object]:
     schema = {
         "type": "object",
         "properties": {
-            "database_queries": {"type": "array", "items": {"type": "string"}},
             "assessments": {
                 "type": "array",
                 "items": {
@@ -655,7 +639,6 @@ def _round_directive_response_format() -> dict[str, object]:
             "next_candidates": {"type": "array", "items": candidate},
         },
         "required": [
-            "database_queries",
             "assessments",
             "plans",
             "next_candidates",
@@ -675,22 +658,20 @@ def _round_directive_response_format() -> dict[str, object]:
 def _parse_round_candidates(
     value: object,
     *,
-    plans: tuple[LeanTransformationPlan, ...],
-    sources: tuple[LeanConjecture, ...],
-    imports: tuple[str, ...],
-    namespace: str,
+    plans: tuple[TransformationPlan, ...],
+    sources: tuple[Conjecture, ...],
     generation: int,
     limit: int,
     minimum: int = 0,
     warnings: list[str] | None = None,
     allowed_conjecture_patterns: frozenset[str] = frozenset(),
-) -> tuple[LeanConjecture, ...]:
+) -> tuple[Conjecture, ...]:
     if not isinstance(value, list):
         raise LLMResponseError("round next_candidates must be an array")
     executable = plans
     by_key = {(plan.conjecture_id, plan.operation): plan for plan in executable}
     source_by_id = {source.identifier: source for source in sources}
-    candidates: list[LeanConjecture] = []
+    candidates: list[Conjecture] = []
     errors: list[str] = []
     for index, item in enumerate(value[:limit]):
         try:
@@ -708,8 +689,6 @@ def _parse_round_candidates(
                     raise ValueError("candidate does not match an executable evolution plan")
             statement = _statement_from_item(
                 item,
-                imports=imports,
-                namespace=namespace,
                 warnings=warnings,
                 warning_prefix=f"candidate {index}",
             )
@@ -719,9 +698,9 @@ def _parse_round_candidates(
                     raise ValueError(
                         "numerical-test candidate must be sourced from a supplied conjecture"
                     )
-                if not _same_formal_claim(statement, source_candidate.statement):
+                if not _same_symbolic_claim(statement, source_candidate.statement):
                     raise ValueError(
-                        "numerical-test candidate changed the source formal claim"
+                        "numerical-test candidate changed the source symbolic claim"
                     )
             else:
                 source_candidate = source_by_id.get(plan.conjecture_id)
@@ -776,7 +755,7 @@ def _parse_round_candidates(
                 description=plan.required_experiment,
             )
             candidates.append(
-                LeanConjecture(
+                Conjecture(
                     statement=statement,
                     generation=generation,
                     parent_ids=(plan.conjecture_id,),
@@ -844,28 +823,27 @@ def _mathematical_form_from_item(item: Mapping[str, object], operation: str) -> 
     return "scalar"
 
 
-def _same_formal_claim(first: LeanStatement, second: LeanStatement) -> bool:
+def _same_symbolic_claim(first: Statement, second: Statement) -> bool:
     """Compare the mathematical payload while ignoring declaration metadata."""
 
-    def payload(statement: LeanStatement) -> dict[str, object]:
+    def payload(statement: Statement) -> dict[str, object]:
         value = dict(statement.to_dict())
-        for key in ("name", "imports", "namespace"):
-            value.pop(key, None)
+        value.pop("name", None)
         return value
 
     return payload(first) == payload(second)
 
 
 def _is_substantive_jump(
-    candidate: LeanStatement,
-    source: LeanStatement,
+    candidate: Statement,
+    source: Statement,
     *,
     mathematical_form: str,
     source_form: str,
 ) -> bool:
     """Reject constant substitution and near-identical surface mutations."""
 
-    if _same_formal_claim(candidate, source):
+    if _same_symbolic_claim(candidate, source):
         return False
     if type(candidate) is not type(source) or mathematical_form != source_form:
         return True
@@ -874,13 +852,13 @@ def _is_substantive_jump(
     if getattr(candidate, "assumptions", ()) != getattr(source, "assumptions", ()):
         return True
 
-    def skeleton(statement: LeanStatement) -> tuple[str, ...]:
+    def skeleton(statement: Statement) -> tuple[str, ...]:
         text = _statement_expression_text(statement)
         text = re.sub(r"(?<![A-Za-z_])\d+(?:\.\d+)?(?![A-Za-z_])", "#", text)
         return tuple(
             token.lower()
             for token in re.findall(
-                r"[A-Za-z_][A-Za-z0-9_'.]*|[∀∃=<>≤≥+*/^%-]", text
+                r"[A-Za-z_][A-Za-z0-9_'.]*|[!=<>+*/%-]", text
             )
         )
 
@@ -930,26 +908,6 @@ def _experiment_from_item(item: object) -> ExperimentRequest | None:
     )
 
 
-_QUALIFIED_DECLARATION = re.compile(
-    r"[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*"
-)
-
-
-def _parse_declaration_names(content: str, *, limit: int) -> tuple[str, ...]:
-    payload = _decode_json_array(content)
-    names: list[str] = []
-    for index, value in enumerate(payload[:limit]):
-        try:
-            name = _short_text(value, "declaration name", 500)
-        except (TypeError, ValueError) as error:
-            raise LLMResponseError(f"invalid declaration name {index}: {error}") from error
-        if _QUALIFIED_DECLARATION.fullmatch(name) is None:
-            raise LLMResponseError(f"invalid Lean declaration name: {name!r}")
-        if name not in names:
-            names.append(name)
-    return tuple(names)
-
-
 def _parse_transformation_plans(
     content: str,
     *,
@@ -958,9 +916,9 @@ def _parse_transformation_plans(
     required_strategy: str | None = None,
     warnings: list[str] | None = None,
     allowed_conjecture_patterns: frozenset[str] = frozenset(),
-) -> tuple[LeanTransformationPlan, ...]:
+) -> tuple[TransformationPlan, ...]:
     payload = _decode_json_array(content)
-    plans: list[LeanTransformationPlan] = []
+    plans: list[TransformationPlan] = []
     for index, item in enumerate(payload[:limit]):
         if not isinstance(item, dict):
             raise LLMResponseError(f"transformation plan {index} must be an object")
@@ -997,7 +955,7 @@ def _parse_transformation_plans(
             strategy = _short_text(item["strategy"], "strategy", 100)
             if strategy == "specification":
                 strategy = "specialization"
-            plan = LeanTransformationPlan(
+            plan = TransformationPlan(
                 conjecture_id=conjecture_id,
                 operation=_short_text(item["operation"], "operation", 200),
                 priority=float(priority),
@@ -1045,14 +1003,14 @@ def _parameter_text(value: object) -> str:
 def _parse_assessments(
     content: str,
     *,
-    candidates: Sequence[LeanConjecture],
+    candidates: Sequence[Conjecture],
     threshold: float,
     warnings: list[str] | None = None,
-) -> tuple[LeanCandidateAssessment, ...]:
+) -> tuple[CandidateAssessment, ...]:
     payload = _decode_json_array(content)
     candidates_by_id = {candidate.identifier: candidate for candidate in candidates}
     expected_ids = set(candidates_by_id)
-    assessments_by_id: dict[str, LeanCandidateAssessment] = {}
+    assessments_by_id: dict[str, CandidateAssessment] = {}
 
     for index, item in enumerate(payload):
         if not isinstance(item, dict):
@@ -1084,7 +1042,7 @@ def _parse_assessments(
                         f"assessment {index} correlations discarded: {error}"
                     )
             quality_scores = _quality_scores_from_item(item)
-            assessments_by_id[conjecture_id] = LeanCandidateAssessment(
+            assessments_by_id[conjecture_id] = CandidateAssessment(
                 conjecture_id=conjecture_id,
                 interestingness_score=score,
                 selected=score >= threshold,
@@ -1106,7 +1064,7 @@ def _parse_assessments(
                 "missing valid assessment synthesized for continued evolution: "
                 + conjecture_id
             )
-        assessments_by_id[conjecture_id] = LeanCandidateAssessment(
+        assessments_by_id[conjecture_id] = CandidateAssessment(
             conjecture_id=conjecture_id,
             interestingness_score=threshold,
             selected=True,
@@ -1145,10 +1103,10 @@ def _quality_scores_from_item(item: Mapping[str, object]) -> dict[str, float]:
 
 def _correlations_from_item(
     value: object, *, conjecture_id: str, allowed_ids: set[str]
-) -> tuple[LeanCorrelation, ...]:
+) -> tuple[Correlation, ...]:
     if not isinstance(value, list):
         raise TypeError("correlations must be an array")
-    correlations: list[LeanCorrelation] = []
+    correlations: list[Correlation] = []
     seen: set[str] = set()
     for correlation in value:
         if not isinstance(correlation, dict):
@@ -1162,7 +1120,7 @@ def _correlations_from_item(
             continue
         seen.add(related_id)
         correlations.append(
-            LeanCorrelation(
+            Correlation(
                 related_id=related_id,
                 relationship=_short_text(
                     correlation["relationship"], "correlation relationship", 1000
@@ -1209,11 +1167,9 @@ def _decode_json_object(content: str) -> dict[str, object]:
 def _statement_from_item(
     item: object,
     *,
-    imports: tuple[str, ...],
-    namespace: str,
     warnings: list[str] | None = None,
     warning_prefix: str = "candidate",
-) -> LeanStatement:
+) -> Statement:
     if not isinstance(item, dict):
         raise TypeError("candidate must be an object")
     kind = item["kind"]
@@ -1226,14 +1182,12 @@ def _statement_from_item(
         assumptions = tuple(
             _short_text(value, "assumption", 4000) for value in assumptions_value
         )
-        return LeanEquation(
+        return Equation(
             name=name,
             lhs=_short_text(item["lhs"], "lhs", 12000),
             rhs=_short_text(item["rhs"], "rhs", 12000),
             binders=binders,
             assumptions=assumptions,
-            imports=imports,
-            namespace=namespace,
         )
     if kind == "approximation":
         assumptions_value = item.get("assumptions", [])
@@ -1245,9 +1199,9 @@ def _statement_from_item(
             if tolerance is not None and warnings is not None:
                 warnings.append(
                     f"{warning_prefix}: promoted matching experiment tolerance "
-                    "into the formal approximation"
+                    "into the symbolic approximation"
                 )
-        return LeanApproximation(
+        return Approximation(
             name=name,
             lhs=_short_text(item["lhs"], "lhs", 12000),
             rhs=_short_text(item["rhs"], "rhs", 12000),
@@ -1257,28 +1211,28 @@ def _statement_from_item(
                 _short_text(value, "assumption", 4000)
                 for value in assumptions_value
             ),
-            imports=imports,
-            namespace=namespace,
         )
     if kind == "proposition":
-        return LeanProposition(
+        conditions = item.get("assumptions", [])
+        if not isinstance(conditions, list):
+            raise TypeError("assumptions must be an array")
+        return Proposition(
+            assumptions=tuple(_short_text(c, "assumption", 4000) for c in conditions),
             name=name,
             proposition=_short_text(item["proposition"], "proposition", 24000),
             binders=binders,
-            imports=imports,
-            namespace=namespace,
         )
     raise ValueError(f"unsupported candidate kind: {kind!r}")
 
 
-def _binders_from_item(value: object) -> tuple[LeanBinder, ...]:
+def _binders_from_item(value: object) -> tuple[Binder, ...]:
     if not isinstance(value, list):
         raise TypeError("binders must be an array")
-    binders: list[LeanBinder] = []
+    binders: list[Binder] = []
     for binder in value:
         if isinstance(binder, dict):
             binders.append(
-                LeanBinder(
+                Binder(
                     _short_text(binder["name"], "binder name", 120),
                     _short_text(binder["type"], "binder type", 4000),
                 )
@@ -1295,9 +1249,9 @@ def _binders_from_item(value: object) -> tuple[LeanBinder, ...]:
             if not names:
                 raise ValueError("binder shorthand must contain a name")
             binder_type = _short_text(type_text, "binder type", 4000)
-            binders.extend(LeanBinder(name, binder_type) for name in names)
+            binders.extend(Binder(name, binder_type) for name in names)
             continue
-        raise TypeError("each binder must be an object or Lean binder shorthand")
+        raise TypeError("each binder must be an object or SymPy binder shorthand")
     return tuple(binders)
 
 
@@ -1326,45 +1280,38 @@ def _short_text(value: object, field: str, maximum: int) -> str:
     return value.strip()
 
 
-_QUALIFIED_STRUCTURE = re.compile(
-    r"[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)+"
-)
 _DISTINCTIVE_STRUCTURE = re.compile(
-    r"\b(?:factorial|choose|sqrt|exp|log|sin|cos|tan|deriv|Polynomial|PowerSeries)\b"
+    r"\b(?:factorial|binomial|fibonacci|sqrt|exp|log|sin|cos|tan|Abs|abs|floor|ceiling|Mod)\b"
 )
 
 
-def _statement_expression_text(statement: LeanStatement) -> str:
-    if isinstance(statement, (LeanEquation, LeanApproximation)):
+def _statement_expression_text(statement: Statement) -> str:
+    if isinstance(statement, (Equation, Approximation)):
         return f"{statement.lhs} {statement.rhs}"
     return statement.proposition
 
 
-def _structural_signature(statement: LeanStatement) -> tuple[str, ...]:
+def _structural_signature(statement: Statement) -> tuple[str, ...]:
     """Expose domain-neutral, non-trivial syntax that a successor should explain."""
 
     text = _statement_expression_text(statement)
-    tokens = set(_QUALIFIED_STRUCTURE.findall(text))
-    tokens.update(_DISTINCTIVE_STRUCTURE.findall(text))
+    tokens = set(_DISTINCTIVE_STRUCTURE.findall(text))
     tokens.update(re.findall(r"(?<![A-Za-z0-9_])\d{2,}(?![A-Za-z0-9_])", text))
-    tokens.update(symbol for symbol in ("∑", "∏", "∫") if symbol in text)
+    tokens.update(op for op in ("%", "//") if op in text)
     return tuple(sorted(tokens))
 
 
-def _is_elementary_algebraic_identity(statement: LeanStatement) -> bool:
+def _is_elementary_algebraic_identity(statement: Statement) -> bool:
     """Recognize universal field/ring rearrangements that are discovery endpoints."""
 
-    if not isinstance(statement, LeanEquation):
+    if not isinstance(statement, Equation):
         return False
-    text = _statement_expression_text(statement)
-    return not _structural_signature(statement) and not re.search(
-        r"\b(?:mod|gcd|lcm|Prime|Irrational|Continuous|Monotone)\b", text
-    )
+    return not _structural_signature(statement)
 
 
-def _statement_complexity(statement: LeanStatement) -> dict[str, object]:
+def _statement_complexity(statement: Statement) -> dict[str, object]:
     payload = json.dumps(statement.to_dict(), ensure_ascii=False)
-    operator_count = sum(payload.count(token) for token in ("+", "-", "*", "/", "^", "%"))
+    operator_count = len(re.findall(r"\*\*|//|[+*/%-]", _statement_expression_text(statement)))
     nesting_depth = 0
     maximum_depth = 0
     for character in payload:

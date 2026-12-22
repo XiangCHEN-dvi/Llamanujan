@@ -6,7 +6,6 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from .formal import MathlibDeclaration
 
 
 _TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_']*|[0-9]+|[^\sA-Za-z0-9_]", re.UNICODE)
@@ -53,17 +52,6 @@ class KnowledgeIndex:
     def add(self, record: KnowledgeRecord) -> None:
         self._records[record.id] = record
         self._tokens[record.id] = Counter(_tokenize(record.id + " " + record.text))
-
-    def add_mathlib(self, declarations: Iterable[MathlibDeclaration]) -> None:
-        for declaration in declarations:
-            self.add(
-                KnowledgeRecord(
-                    id=declaration.name,
-                    source="mathlib",
-                    text=declaration.signature,
-                    symbols=_extract_symbols(declaration.signature),
-                )
-            )
 
     def add_notebook(self, records: Sequence[Mapping[str, object]]) -> None:
         for record in records:
